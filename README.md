@@ -12,6 +12,7 @@ pwsh ./Scripts/build.ps1 -Test   # 3. 测试并构建 PxeServer.exe
 
 ```bash
 ./Scripts/build.sh -t            # Linux：测试并出 App / deb / rpm / PKGBUILD / tar.gz（不需要 PowerShell）
+./Scripts/build.sh -i            # 出 App 并装到本机：~/.local/opt/pxeserver + 菜单项（顺带 setcap）
 ```
 
 | 文档 | 内容 |

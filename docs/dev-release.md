@@ -11,6 +11,7 @@ pwsh ./Scripts/build.ps1 -Test                          # go vet + go test，再
 pwsh ./Scripts/build.ps1                                # 同上，不跑测试
 pwsh ./Scripts/build.ps1 -Target linux                   # 交叉出 Linux 单文件 build/linux-<arch>/pxeserver
 pwsh ./Scripts/build.ps1 -Target linux -Package -Version 0.2.0   # 发行物：App + deb / rpm / PKGBUILD + tar.gz
+pwsh ./Scripts/build.ps1 -Target linux -Install           # 装到本机：~/.local/opt/pxeserver + 菜单项
 ```
 
 Linux（**不需要 PowerShell**，`Scripts/build.sh` 是 `build.ps1 -Target linux` 的等价物，`-p` 对应 `-Package`）：
@@ -24,6 +25,16 @@ Linux（**不需要 PowerShell**，`Scripts/build.sh` 是 `build.ps1 -Target lin
 ```
 
 命令行版：`go build -o build/pxed ./cmd/pxed`（Windows 加 `.exe`）。
+
+### 装到本机（`-i` / `--install` / `-Install`）
+
+默认构建只管出目录，`-i` 顺便把它装成用户级应用，与 wt-go 的 `--install` 同一套思路（实现在 `Scripts/install-local.sh`，两个构建脚本都调它）：
+
+- 目的地 `~/.local/opt/pxeserver/`：按 mygo 写的 `.mygo-files` 清单拷文件（清单说哪些就是哪些，不会与包里那一套走岔），先写 `.new` 再改名，正在跑也不会 `ETXTBSY`；菜单项 `~/.local/share/applications/pxeserver.desktop` 的 `Exec` / `Icon` 改写为绝对路径，随后 `update-desktop-database` 刷缓存。
+- `~/.local/opt/pxeserver/config.json` 与 `PXE-server.log` 本来就在 exe 同目录，且不在清单里：升级时原样保留，不需要 wt-go 那样的 `data/`。
+- 装完给二进制加 `CAP_NET_BIND_SERVICE`（`pkexec setcap`，仅在桌面会话里弹框；没有桌面、没有 `libcap` 或认证被取消都只打印一行 `sudo setcap ...`，不让安装失败——界面顶部的「一键授权」照样能补）。拷贝换了 inode，能力每次都会丢，所以每次装都重做。
+- 命令行版 `pxed` 不在构建产物里：自己 `go build -o build/linux-<arch>/pxed ./cmd/pxed` 放进去，`-i` 会一并安装（与界面版共用同一份 `config.json`，只是不能同时运行）。
+- `-i` 与 `-p` / `-Package` 互斥：一个装到用户目录，一个出包交给包管理器装到 `/opt`（能力由包里的 `postinst` / `%post` 授权）。`-i` 只认 Linux 目标。
 
 - 默认（不带 `-p` / `-Package`）是开发构建：mygo 照旧出 App 目录，随后删掉包装与多尺寸图标，只留 `pxeserver`、`pxeserver.desktop`、`pxeserver.png` 和 `.mygo-files`——本机调试就只要这些。`-v` / `-Version` 只在发行构建里生效，单独给会被忽略并提示。发版与 CI 必须带 `-p`（`build.ps1` 是 `-Package`）。
 - `build.ps1` 的 `-Target windows|linux`（默认 `windows`）与 `-Arch`（默认跟随 `go env GOARCH`）选择产物，两个平台都能从任意平台交叉构建；Windows 目标本来就只有 exe 一个文件，`-Package` 对它无影响。`build.sh` 只管 Linux：参数写错、版本号不是 `X.Y.Z` 开头都在干活前就报错退出，版本号改写由 `trap` 在退出时还原，构建失败也不留脏改动。

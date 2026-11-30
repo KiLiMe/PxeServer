@@ -90,5 +90,12 @@ func loadOrCreate(path string) (*config.Config, error) {
 		fmt.Println("已生成", path)
 		return cfg, nil
 	}
-	return config.Load(path)
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, note := range cfg.Notes() {
+		fmt.Println("配置：", note)
+	}
+	return cfg, nil
 }

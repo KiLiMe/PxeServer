@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Linux 构建入口（不需要 PowerShell）。默认出本机可运行的 App 目录（可执行文件 + .desktop +
 # 图标 + .mygo-files），不造 deb / rpm / PKGBUILD / tar.gz；要发行物就加 -p/--package。
+# 想把它装成用户级应用（~/.local/opt/pxeserver + 菜单项）就加 -i/--install。
 # Windows 与 CI 走 Scripts/build.ps1；两边只共用一个约定——产物都留在 build/ 下。
 set -euo pipefail
 
@@ -10,6 +11,7 @@ config="$root/mygo.json"
 backup=""
 run_tests=0
 package=0
+install=0
 version=""
 arch=""
 
@@ -18,8 +20,10 @@ usage() {
 用法：Scripts/build.sh [选项]
 
 不带 -p 时只做一件事：出本机可运行的 build/linux-<arch>/（pxeserver、.desktop、图标）。
+加 -i 就顺手把它装到 ~/.local/opt/pxeserver 并配上菜单项。
 
   -p, --package         再加发行物：deb / rpm / PKGBUILD、带 install.sh 的 tar.gz
+  -i, --install         构建后装到本机（~/.local/opt/pxeserver + 菜单项，并授权绑定 67 / 69 / 80）
   -t, --test            构建前跑 go vet ./... 与 go test ./...
   -v, --version X.Y.Z   与 -p 搭配：临时改写 mygo.json 的 version（包名与 metadata 按它生成），构建后还原
   -a, --arch ARCH       目标架构，默认跟随 go env GOARCH
@@ -35,6 +39,7 @@ die() {
 while (($#)); do
     case $1 in
     -p | --package) package=1 ;;
+    -i | --install) install=1 ;;
     -t | --test) run_tests=1 ;;
     -v | --version)
         version=${2-}
@@ -59,6 +64,11 @@ while (($#)); do
 done
 
 cd "$root"
+
+# -p 出包（装到 /opt，能力由包管理器的 postinst 授权），-i 装到本机用户目录：两条去向不同的路。
+if ((package)) && ((install)); then
+    die '--package 只出分发包，--install 装到本机：只能挑一个'
+fi
 
 # 版本号只写进发行包（deb / rpm 的文件名与 metadata、exe 的资源）：单文件开发构建不碰它。
 if [[ -n $version ]] && ((!package)); then
@@ -120,6 +130,12 @@ if ((!package)); then
         [[ $(basename "$file") == .mygo-files ]] && continue
         printf '  %-44s %8d KB\n' "$(basename "$file")" $(($(stat -c %s "$file") / 1024))
     done < <(find "$dir" -maxdepth 1 -type f | sort)
+    # 直接装到本机：装法与 wt-go 的 --install 一致（~/.local/opt + 菜单项），
+    # 差别只在装完多一步授权——67 / 69 / 80 是特权端口。
+    if ((install)); then
+        printf '\n'
+        bash "$root/Scripts/install-local.sh" "$dir"
+    fi
     exit 0
 fi
 

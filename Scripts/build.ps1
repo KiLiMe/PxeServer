@@ -7,6 +7,9 @@ param(
     # build/linux-<arch>/（pxeserver + .desktop + 图标 + .mygo-files）。
     # Windows 没有包，-Package 对它无效。
     [switch]$Package,
+    # 装到本机（仅 Linux 目标）：~/.local/opt/pxeserver 一份副本 + 菜单项，并授权绑定 67 / 69 / 80。
+    # -Package 出的是分发包（装到 /opt 由包管理器完成），两条路只能挑一条。
+    [switch]$Install,
     [string]$Version,
     # 目标平台：windows 出单文件 PxeServer.exe；linux 默认出单文件 pxeserver，加 -Package 才出 App、
     # .deb、.rpm、PKGBUILD 与 install.sh 打包的 tar.gz。
@@ -38,6 +41,9 @@ try {
     }
     $out = [IO.Path]::GetFullPath((Join-Path $root 'build'))
     New-Item -ItemType Directory -Force $out | Out-Null
+    # -Package 与 -Install 去向不同：前者是给人装的包，后者直接落到本机用户目录。
+    if ($Install -and $Package) { throw '-Package 只出分发包，-Install 装到本机：只能挑一个' }
+    if ($Install -and $Target -ne 'linux') { throw '-Install 只装 Linux 桌面：Windows 目标只出 exe' }
     $arch = if ($Arch) { $Arch } else { (& go env GOARCH).Trim() }
     # 版本号只写进发行物（exe 的资源、deb/rpm 的文件名与 metadata）：Linux 单文件构建用不上它。
     if ($Version -and $Target -eq 'linux' -and -not $Package) {
@@ -91,6 +97,13 @@ try {
         Write-Host "构建完成：$dir"
         Get-ChildItem $dir -File | Where-Object Name -ne '.mygo-files' | ForEach-Object {
             Write-Host ('  {0,-44} {1,8:N0} KB' -f $_.Name, ($_.Length / 1KB))
+        }
+        # 装到本机：与 build.sh -i 走同一个脚本，省得两边各写一套装法。
+        if ($Install) {
+            $bash = Get-Command bash -ErrorAction SilentlyContinue
+            if (-not $bash) { throw '找不到 bash：-Install 只能在 Linux 上跑' }
+            & $bash.Source (Join-Path $PSScriptRoot 'install-local.sh') $dir
+            if ($LASTEXITCODE -ne 0) { throw '安装失败' }
         }
     } else {
         # Linux 发行构建：mygo 一次产出可执行文件 + .desktop + 图标 + deb / rpm / PKGBUILD / install.sh，
