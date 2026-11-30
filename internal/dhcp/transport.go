@@ -37,7 +37,13 @@ func bindUDP(addr string) (*net.UDPConn, error) {
 // 用 server_ip + 子网掩码算出的子网广播（如 192.168.5.255）比 255.255.255.255 更可靠：
 // Windows 对有限广播 255.255.255.255 只有一个模糊路由，可能从错误的网卡发出去；
 // 子网广播则能用明确的网段路由，从配置的那块网卡发出。
+// Linux 上选了网卡但网卡还没地址时反过来：到那个网段的路由都不存在，
+// 只能靠 pktinfo 里的 ifindex 指定出口发有限广播。
 func (s *Server) broadcastDest() *net.UDPAddr {
+	limited := &net.UDPAddr{IP: net.IPv4(255, 255, 255, 255), Port: 68}
+	if s.noAddr {
+		return limited
+	}
 	if ip := net.ParseIP(s.cfg.ServerIP).To4(); ip != nil {
 		if m := net.ParseIP(s.cfg.SubnetMask).To4(); m != nil {
 			b := make(net.IP, 4)
@@ -50,7 +56,7 @@ func (s *Server) broadcastDest() *net.UDPAddr {
 	if ip := net.ParseIP(s.cfg.Broadcast).To4(); ip != nil && !ip.Equal(net.IPv4zero) {
 		return &net.UDPAddr{IP: ip, Port: 68}
 	}
-	return &net.UDPAddr{IP: net.IPv4(255, 255, 255, 255), Port: 68}
+	return limited
 }
 
 // startupSummary 生成本次监听的启动摘要行。监听地址、模式、地址池、广播目标、4011 是否就绪

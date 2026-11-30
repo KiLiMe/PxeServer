@@ -6,6 +6,8 @@ import (
 	"net"
 
 	"golang.org/x/sys/unix"
+
+	"pxeserv/internal/logbook"
 )
 
 type dhcpNetwork struct {
@@ -14,27 +16,64 @@ type dhcpNetwork struct {
 }
 
 func (s *Server) setupNetwork() error {
-	ip := net.ParseIP(s.cfg.ServerIP).To4()
-	ifaces, err := net.Interfaces()
+	// 按网卡而不是按地址绑：网卡上暂时没有 server_ip 也照绑，
+	// 这样网线没插就能先起服务，插上线、地址生效后自动开始应答。
+	iface, err := s.serverInterface()
 	if err != nil {
 		return err
 	}
-	for _, iface := range ifaces {
-		addrs, err := iface.Addrs()
+	s.network.ifIndex = uint32(iface.Index)
+	info := unix.Inet4Pktinfo{Ifindex: int32(iface.Index)}
+	if addr := ifaceAddress(iface, s.cfg.ServerIP); addr != nil {
+		copy(info.Spec_dst[:], addr)
+	} else {
+		// 没有地址时源地址留 0.0.0.0：内核按 ipi_ifindex 选出口与源地址，
+		// 广播照样发得出去（实测只有不带 pktinfo 时才 ENETUNREACH）。
+		s.noAddr = true
+		s.logger(logbook.Warn, "DHCPd：网卡 %s 上还没有地址 %s，先按网卡监听；插上网线后自动应答", iface.Name, s.cfg.ServerIP)
+	}
+	s.network.reply = unix.PktInfo4(&info)
+	return nil
+}
+
+// serverInterface 找出这次监听哪块网卡：配置里选了网卡就认名字（不为它有没有地址所动），
+// 没选（旧配置、命令行只给了 IP）才退回去找带 server_ip 的那块。
+func (s *Server) serverInterface() (*net.Interface, error) {
+	if name := s.cfg.Iface; name != "" {
+		iface, err := net.InterfaceByName(name)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("网卡 %s 不存在（已拔出或被改名？）：%w", name, err)
 		}
-		for _, addr := range addrs {
-			if subnet, ok := addr.(*net.IPNet); ok && ip.Equal(subnet.IP) {
-				s.network.ifIndex = uint32(iface.Index)
-				info := unix.Inet4Pktinfo{Ifindex: int32(iface.Index)}
-				copy(info.Spec_dst[:], ip)
-				s.network.reply = unix.PktInfo4(&info)
-				return nil
-			}
+		return iface, nil
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	for i := range ifaces {
+		if ifaceAddress(&ifaces[i], s.cfg.ServerIP) != nil {
+			return &ifaces[i], nil
 		}
 	}
-	return fmt.Errorf("本机网卡未配置 DHCP 服务器地址 %s", s.cfg.ServerIP)
+	return nil, fmt.Errorf("没找到带地址 %s 的网卡：在主页「网卡」里选一块，或改「服务器 IP」", s.cfg.ServerIP)
+}
+
+// ifaceAddress 返回网卡上的 serverIP（4 字节形式），没有就是 nil。
+func ifaceAddress(iface *net.Interface, serverIP string) net.IP {
+	want := net.ParseIP(serverIP).To4()
+	if want == nil {
+		return nil
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return nil
+	}
+	for _, addr := range addrs {
+		if subnet, ok := addr.(*net.IPNet); ok && want.Equal(subnet.IP) {
+			return want
+		}
+	}
+	return nil
 }
 
 func (s *Server) bindService(port string) (*net.UDPConn, error) {

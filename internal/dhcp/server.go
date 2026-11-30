@@ -26,6 +26,10 @@ type Server struct {
 	mainConn *net.UDPConn // udp:67，收发使用 server_ip 对应的网卡
 	bootConn *net.UDPConn // udp:4011，ProxyDHCP 模式下应答 PXE 启动服务请求
 
+	// noAddr 表示选中的网卡上还没有 server_ip：服务照常监听，只是广播应答改用有限广播
+	// （子网广播需要本机到那个网段有路由，网卡没地址时根本发不出去）。仅 Linux 会置位。
+	noAddr bool
+
 	extra  map[byte][]byte // 额外 DHCP 选项，来自主页的「额外 DHCP 选项」输入框
 	mu     sync.Mutex
 	leases map[string]*lease // MAC -> 租约
