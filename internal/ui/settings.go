@@ -63,8 +63,8 @@ func (u *UI) firewallApply() func() {
 func (u *UI) setLanguage(label string) {
 	u.cfg.Language = langTag(label)
 	u.app.SetLanguage(u.cfg.Language)
-	u.iface = ""
-	u.syncIface()
+	// 下拉里网卡的显示名随语言变，旧 label 作废，按记下的网卡名重新对。
+	u.alignIface()
 	u.Win.Invalidate()
 }
 

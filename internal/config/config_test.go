@@ -52,3 +52,40 @@ func TestIsReserved(t *testing.T) {
 		t.Error("服务器自己的地址必须判成保留地址")
 	}
 }
+
+// TestIfaceProfileRoundTrip 覆盖「按网卡记忆」的三件事：存进去、套出来、空字段不覆盖。
+func TestIfaceProfileRoundTrip(t *testing.T) {
+	c := Default()
+	c.RememberIface("")
+	if c.IfaceProfiles != nil {
+		t.Fatal("手动填写（空网卡名）不该写记忆表")
+	}
+
+	c.ServerIP, c.SubnetMask, c.Broadcast = "192.168.5.1", "255.255.255.0", "192.168.5.255"
+	c.PoolStart, c.PoolSize = "192.168.5.2", 10
+	c.RememberIface("enp3s0")
+
+	// 套用：从别的网段切回来，五项都该回到 enp3s0 那一套。
+	c.ServerIP, c.PoolStart = "192.168.1.151", "192.168.1.2"
+	if !c.RecallIface("enp3s0") {
+		t.Fatal("记忆应被套用")
+	}
+	if c.ServerIP != "192.168.5.1" || c.PoolStart != "192.168.5.2" || c.PoolSize != 10 ||
+		c.SubnetMask != "255.255.255.0" || c.Broadcast != "192.168.5.255" {
+		t.Fatalf("套用后配置不对：%+v", c)
+	}
+
+	// 只存了一部分时，没存的字段必须保持原值，不能被清空。
+	c.IfaceProfiles["enp2s0"] = IfaceProfile{ServerIP: "192.168.1.151"}
+	c.PoolStart = "192.168.1.2"
+	if !c.RecallIface("enp2s0") {
+		t.Fatal("记忆应被套用")
+	}
+	if c.ServerIP != "192.168.1.151" || c.PoolStart != "192.168.1.2" {
+		t.Fatalf("空字段覆盖了现值：%s / %s", c.ServerIP, c.PoolStart)
+	}
+
+	if c.RecallIface("") || c.RecallIface("no-such-iface") {
+		t.Fatal("没记过的网卡不应套用任何东西")
+	}
+}

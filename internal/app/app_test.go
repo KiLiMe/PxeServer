@@ -3,6 +3,8 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -152,5 +154,48 @@ func TestDebugAPIGuard(t *testing.T) {
 		if rec.Code != c.want {
 			t.Errorf("%s：状态码 = %d，应为 %d", c.name, rec.Code, c.want)
 		}
+	}
+}
+
+// TestLoadConfigKeepsDiskOnError 保证坏配置只让内存回落默认值，磁盘上的文件原样保留。
+// 这里曾经直接 Save 默认值，把用户手填的网卡和服务器 IP 一次性覆盖掉。
+func TestLoadConfigKeepsDiskOnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	bad := `{"server_ip":"192.168.5.1","pool_start":"192.168.5.2","subnet_mask":"255.255.255.0","pool_size":300}`
+	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		t.Fatalf("写测试配置失败：%v", err)
+	}
+	cfg, msg := loadConfig(path)
+	if msg == "" {
+		t.Fatal("坏配置应返回错误说明")
+	}
+	if cfg.PoolSize != config.Default().PoolSize {
+		t.Fatalf("应回落到默认配置，实际 PoolSize=%d", cfg.PoolSize)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读回配置失败：%v", err)
+	}
+	if string(b) != bad {
+		t.Fatalf("磁盘上的配置被改写了：\n%s", b)
+	}
+}
+
+// TestLoadConfigReportsPoolMove 保证自动纠偏留下说明，不会静默改掉用户的地址池。
+func TestLoadConfigReportsPoolMove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{"server_ip":"192.168.5.1","pool_start":"192.168.6.2","pool_size":10,"subnet_mask":"255.255.255.0"}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatalf("写测试配置失败：%v", err)
+	}
+	cfg, msg := loadConfig(path)
+	if msg != "" {
+		t.Fatalf("跨网段地址池不应算读盘失败：%s", msg)
+	}
+	if cfg.PoolStart != "192.168.5.2" {
+		t.Fatalf("地址池应被拉回本子网，实际 %q", cfg.PoolStart)
+	}
+	if notes := cfg.Notes(); len(notes) != 1 {
+		t.Fatalf("应留下一条纠偏说明，实际 %#v", notes)
 	}
 }

@@ -99,9 +99,30 @@ func (c *Config) Normalize() error {
 			maskU := netaddr.ToU32(maskIP)
 			netU := netaddr.ToU32(srv) & maskU
 			bcastU := netU | ^maskU
+			// 广播地址也是跟着服务器网段走的：换网卡后旧值留在别的网段，
+			// Option 28 就会给客户端一个用不上的地址。
+			if b := net.ParseIP(c.Broadcast).To4(); b != nil && (netaddr.ToU32(b)&maskU) != netU {
+				fixed := netaddr.FromU32(bcastU).String()
+				c.note("%s", locales.NoteBroadcastMoved(c.Broadcast, c.ServerIP, c.SubnetMask, fixed))
+				c.Broadcast = fixed
+			}
 			startU := netaddr.ToU32(start)
 			if (startU & maskU) != netU {
-				return errors.New(locales.ErrPoolSubnet(c.PoolStart, c.ServerIP, c.SubnetMask))
+				// 换了网卡、或静态 IP 还没生效时，旧地址池会落在别的网段。
+				// 这里不能报错：一整份配置报错会让上层回落默认值，把用户手填的
+				// 服务器 IP / 网卡一起丢掉（历史 bug）。地址池本来就是“跟着服务器走”
+				// 的派生值，按 applyIface 的同一规则拉回本子网，并记下改了什么。
+				next := netaddr.Add(netaddr.FromU32(netU), 2)
+				if next.Equal(srv) {
+					next = netaddr.Add(next, 1)
+				}
+				if r := net.ParseIP(c.Router).To4(); r != nil && next.Equal(r) {
+					next = netaddr.Add(next, 1)
+				}
+				c.note("%s", locales.NotePoolMoved(c.PoolStart, c.ServerIP, c.SubnetMask, next.String()))
+				c.PoolStart = next.String()
+				start = next
+				startU = netaddr.ToU32(start)
 			}
 			if startU <= netU {
 				return errors.New(locales.ErrPoolStartZero(c.PoolStart))
@@ -116,6 +137,17 @@ func (c *Config) Normalize() error {
 				return errors.New(locales.ErrPoolReserved(reserved))
 			}
 		}
+	}
+	// 记忆表是按网卡名存的派生值，坏一套只丢那套：为它整份报错会连累用户
+	// 手填的 IP 和网卡（历史 bug 就是这么把所有配置一起洗白的）。
+	for name, p := range c.IfaceProfiles {
+		if field := p.invalidField(); field != "" {
+			delete(c.IfaceProfiles, name)
+			c.note("%s", locales.NoteIfaceProfileDropped(name, field))
+		}
+	}
+	if len(c.IfaceProfiles) == 0 {
+		c.IfaceProfiles = nil // 空表不落盘，也别让界面看到空 map
 	}
 	return nil
 }

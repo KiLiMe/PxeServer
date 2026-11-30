@@ -11,6 +11,11 @@ import (
 
 // home 是「主页」：服务、网络与启动参数，日常调参都在这一页。
 func (u *UI) home(c *ui.Context) {
+	// 配置没读出来时先说在前面：界面里显示的是默认值，磁盘上的文件没动。
+	// 不给按钮——改回去还是覆盖掉，得用户自己决定。
+	if msg := u.app.ConfigLoadError(); msg != "" {
+		hintBox(c, locales.ConfigLoadFailed(msg), msgError)
+	}
 	// 特权端口那条要放在最上面：普通用户在 Linux 上必然绑不上 67/69，
 	// 与其让用户点完「启动」去日志里找 bind: permission denied，不如开机就说清楚。
 	if !u.privilegedOK && !u.status.Running {
@@ -54,23 +59,25 @@ func (u *UI) home(c *ui.Context) {
 			opts = append(opts, ifaceLabel(x))
 		}
 		ui.Select(c, &u.iface, opts).FillWidth().OnChange(func() {
+			// 切走之前先把当前这套参数记到旧网卡名下，插回那根线才拿得回来。
+			u.cfg.RememberIface(u.cfg.Iface)
 			if x := u.findIface(); x != nil {
 				u.applyIface(*x)
+				return
 			}
+			// 选了「手动填写」：清掉网卡名，服务器 IP 若正好是某块网卡的，仍按 IP 认回来。
+			u.cfg.Iface = ""
+			u.alignIfaceByIP()
 		})
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Button(c, locales.Rescan()).OnClick(func() {
-				selected := u.iface
 				u.async(func() result {
 					ifaces := u.app.ListInterfaces()
 					return done(func() {
 						u.ifaces = ifaces
-						u.iface = selected
-						// 原来选中的网卡不在了就清空，让 syncIface 按「服务器 IP」重新对齐。
-						if u.findIface() == nil {
-							u.iface = ""
-							u.syncIface()
-						}
+						// 按记下的网卡名重新对：插上/拔掉网线后 label 会变（多了「未连接」），
+						// 拿旧字符串比会把用户选好的网卡弄丢。
+						u.alignIface()
 					})
 				})
 			})

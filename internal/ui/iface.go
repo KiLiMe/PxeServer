@@ -37,14 +37,30 @@ func (u *UI) findIface() *netif.Iface {
 	return nil
 }
 
-// syncIface 让下拉与「服务器 IP」保持一致：选了真实网卡就跟着走，否则回到「手动填写」。
-func (u *UI) syncIface() {
+// alignIface 让下拉选中项、配置里的网卡名、服务器 IP 三者对齐，
+// 装配、重扫、套用新配置之后都调它。
+// 先按名字恢复选中：网线没插、静态地址还没生效时那块网卡的地址是空的，
+// 只按 IP 反查会「掉」回手动填写——用户眼里就是「我选的网卡又没了」。
+func (u *UI) alignIface() {
+	u.iface = u.manualLabel()
+	for _, i := range u.ifaces {
+		if u.cfg.Iface != "" && i.Name == u.cfg.Iface {
+			u.iface = ifaceLabel(i)
+			return
+		}
+	}
+	u.alignIfaceByIP()
+}
+
+// alignIfaceByIP 用服务器 IP 反查网卡：手动填写时也要认出来，
+// 免得地址明明就是某块网卡的，下拉却假装是手填的。
+func (u *UI) alignIfaceByIP() {
 	if u.iface != "" && u.iface != u.manualLabel() {
 		return
 	}
 	u.iface = u.manualLabel()
 	for _, i := range u.ifaces {
-		if i.IP == u.cfg.ServerIP {
+		if i.IP != "" && i.IP == u.cfg.ServerIP {
 			u.iface = ifaceLabel(i)
 			return
 		}
@@ -71,29 +87,30 @@ func (u *UI) detectInterface() {
 }
 
 func (u *UI) applyIface(i netif.Iface) {
+	u.cfg.Iface = i.Name
+	u.iface = ifaceLabel(i)
+	// 上次在这块网卡上填过就原样套用：不用重新敲一遍 IP 和地址池。
+	// 网卡当前没地址也照套——记的是“这块口该用什么地址”，静态地址归系统管。
+	if u.cfg.RecallIface(i.Name) {
+		if i.IP == "" {
+			u.setMsg(msgWarn, locales.IfaceProfileNoLink(i.Name))
+		} else {
+			u.setMsg(msgSuccess, locales.IfaceProfileApplied(i.Name))
+		}
+		return
+	}
 	ip := net.ParseIP(i.IP).To4()
 	maskIP := net.ParseIP(i.Mask).To4()
 	if ip == nil || maskIP == nil {
-		u.setMsg(msgError, locales.IfaceNoIPv4())
-		u.syncIface()
+		// 网卡当前没地址（网线没插、静态 IP 还没生效）。照样记下选择：
+		// 服务端常在客户端上电前就把 192.168.5.1 填好，等链路起来直接用。
+		// 这里只提醒“地址得手填”，不能把下拉弹回去。
+		u.setMsg(msgWarn, locales.IfaceNoIPv4(i.Name))
 		return
 	}
-	old := u.cfg.ServerIP
-	u.cfg.ServerIP = i.IP
-	u.cfg.SubnetMask = i.Mask
-	u.cfg.Broadcast = i.Broadcast
-	if u.cfg.NextServer == "" || u.cfg.NextServer == old {
-		u.cfg.NextServer = i.IP
-	}
-	if u.cfg.Router == old {
-		u.cfg.Router = i.IP
-	}
-	if u.cfg.DNS == old {
-		u.cfg.DNS = i.IP
-	}
+	u.cfg.AdoptAddress(i.IP, i.Mask, i.Broadcast)
 	network := net.IPNet{IP: ip.Mask(net.IPMask(maskIP)), Mask: net.IPMask(maskIP)}
-	pool := net.ParseIP(u.cfg.PoolStart)
-	if pool == nil || !network.Contains(pool) {
+	if pool := net.ParseIP(u.cfg.PoolStart); pool == nil || !network.Contains(pool) {
 		// 地址池默认从网关地址往后的第一个地址开始；撞上服务器自己就再挪一位。
 		candidate := netaddr.Add(network.IP, 2)
 		if candidate.Equal(ip) {
@@ -103,7 +120,6 @@ func (u *UI) applyIface(i netif.Iface) {
 			u.cfg.PoolStart = candidate.String()
 		}
 	}
-	u.syncIface()
 	u.setMsg(msgSuccess, locales.IfaceApplied(i.Name))
 }
 

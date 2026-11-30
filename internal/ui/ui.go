@@ -77,8 +77,7 @@ func (u *UI) adoptConfig() {
 func (u *UI) Load() {
 	u.adoptConfig()
 	u.ifaces = u.app.ListInterfaces()
-	u.iface = u.manualLabel()
-	u.syncIface()
+	u.alignIface()
 	u.firewall = locales.FirewallPending()
 	u.firewallSupported = u.app.FirewallSupported()
 	u.privilegedOK = u.app.CanBindPrivilegedPorts()

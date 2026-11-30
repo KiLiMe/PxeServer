@@ -22,6 +22,8 @@ type App struct {
 	mu      sync.Mutex
 	cfgPath string
 	cfg     *config.Config
+	// cfgErr 是本次启动读配置失败的原因：界面据此提醒用户磁盘上的配置没动。
+	cfgErr string
 
 	serviceMu sync.Mutex
 	services  *pxe.Services
@@ -80,15 +82,28 @@ func (a *App) Startup(ctx context.Context) {
 	// 上次可能是被强杀/崩溃：runtime 里的调试地址已经失效，先清空再由
 	// startDebugAPI 写真实值，避免界面显示一个连不上的端口。
 	_ = config.SetRuntime(a.cfgPath, func(r *config.Runtime) { r.DebugAddr = "" })
-	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		a.Warnf("配置：%v（已改用默认配置）", err)
+	cfg, cfgErr := loadConfig(a.cfgPath)
+	if cfgErr != "" {
+		a.Warnf("配置：%s（已改用默认配置，磁盘上的 config.json 未改动）", cfgErr)
+	}
+	// 开机或刚刚插线时，网卡地址常常比程序晚到一步：先按记住的网卡对齐一次，
+	// 再重做校验（IP 变了，地址池可能得跟着挪回新子网）。
+	if msg := refreshFromIface(cfg); msg != "" {
+		a.Logf("配置：%s", msg)
+	}
+	if err := cfg.Normalize(); err != nil {
+		a.Warnf("配置：%s（已改用默认配置，磁盘上的 config.json 未改动）", err)
 		cfg = config.Default()
 		_ = cfg.Normalize()
-		_, _ = cfg.Save(a.cfgPath)
+		cfgErr = err.Error()
+	}
+	// 自动纠偏（比如地址池不在服务器子网）不能默不作声。
+	for _, note := range cfg.Notes() {
+		a.Warnf("配置：%s", note)
 	}
 	a.mu.Lock()
 	a.cfg = cfg
+	a.cfgErr = cfgErr
 	a.mu.Unlock()
 	a.SetLanguage(cfg.Language)
 	a.Logf("就绪：%s", readySummary(cfg, ifaceName))

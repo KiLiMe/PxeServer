@@ -394,3 +394,94 @@ func TestNativeSetcapHint(t *testing.T) {
 		t.Fatalf("setcap 命令缺少可执行文件路径：%q", hint)
 	}
 }
+
+// TestApplyIfaceWithoutAddressKeepsSelection 保证没地址的网卡选中后不被弹回下拉。
+// 服务端常在客户端上电前就把地址填好，网卡当时没有 IPv4 是常态。
+func TestApplyIfaceWithoutAddressKeepsSelection(t *testing.T) {
+	cfg := config.Default()
+	cfg.ServerIP = "192.168.5.1"
+	cfg.SubnetMask = "255.255.255.0"
+	cfg.PoolStart = "192.168.5.2"
+	u := New(app.NewInMemory(cfg))
+	u.Load()
+	down := netif.Iface{Name: "enp3s0", MAC: "aa:bb:cc:dd:ee:ff"}
+	u.ifaces = []netif.Iface{down}
+	u.applyIface(down)
+	if u.iface != ifaceLabel(down) {
+		t.Fatalf("下拉应保持选中 enp3s0，实际 %q", u.iface)
+	}
+	if u.cfg.Iface != "enp3s0" {
+		t.Fatalf("网卡名没记进配置：%q", u.cfg.Iface)
+	}
+	if u.cfg.ServerIP != "192.168.5.1" || u.cfg.PoolStart != "192.168.5.2" {
+		t.Fatalf("没地址的网卡不该改地址：%+v", u.cfg)
+	}
+}
+
+// TestRestoreIfaceByName 保证重启后按记下的网卡名恢复选中，
+// 而不是靠 server_ip 反查（无地址网卡永远反查不到）。
+func TestRestoreIfaceByName(t *testing.T) {
+	cfg := config.Default()
+	cfg.ServerIP = "192.168.1.151" // 探测到的另一块网卡
+	cfg.Iface = "enp3s0"
+	u := New(app.NewInMemory(cfg))
+	u.Load()
+	u.ifaces = []netif.Iface{
+		{Name: "enp2s0", IP: "192.168.1.151", Mask: "255.255.255.0", Up: true},
+		{Name: "enp3s0"},
+	}
+	u.alignIface()
+	if u.iface != ifaceLabel(netif.Iface{Name: "enp3s0"}) {
+		t.Fatalf("应恢复 enp3s0，实际 %q", u.iface)
+	}
+}
+
+// TestIfaceProfileRestoredOnSwitch 验证「插回这块线就能用」：
+// 在某块网卡上填过的地址参数，切走时记下，切回来时整套套用。
+func TestIfaceProfileRestoredOnSwitch(t *testing.T) {
+	cfg := config.Default()
+	cfg.ServerIP = "192.168.1.151"
+	cfg.NextServer = cfg.ServerIP
+	cfg.Router = cfg.ServerIP
+	cfg.Iface = "enp2s0"
+	u := New(app.NewInMemory(cfg))
+	u.Load()
+
+	enp2 := netif.Iface{Name: "enp2s0", IP: "192.168.1.151", Mask: "255.255.255.0", Broadcast: "192.168.1.255", Up: true}
+	enp3 := netif.Iface{Name: "enp3s0", Up: false} // 网线没插：没有 IPv4
+	u.ifaces = []netif.Iface{enp2, enp3}
+
+	// 选中没插线的 enp3s0，手填一套 192.168.5.x
+	u.iface = ifaceLabel(enp3)
+	u.applyIface(enp3)
+	if u.cfg.Iface != "enp3s0" || u.iface != ifaceLabel(enp3) {
+		t.Fatalf("选中无地址网卡后没记住：iface=%q cfg.Iface=%q", u.iface, u.cfg.Iface)
+	}
+	u.cfg.ServerIP = "192.168.5.1"
+	u.cfg.SubnetMask = "255.255.255.0"
+	u.cfg.Broadcast = "192.168.5.255"
+	u.cfg.PoolStart = "192.168.5.2"
+
+	// 切走：先把 enp3s0 这套记进记忆表
+	u.cfg.RememberIface(u.cfg.Iface)
+	if p := u.cfg.IfaceProfiles["enp3s0"]; p.ServerIP != "192.168.5.1" || p.PoolStart != "192.168.5.2" || p.PoolSize != u.cfg.PoolSize {
+		t.Fatalf("切走时没记住 enp3s0：%+v", u.cfg.IfaceProfiles)
+	}
+
+	// 切到 enp2s0（没记忆）→ 按它的实地址推算
+	u.applyIface(enp2)
+	if u.cfg.ServerIP != "192.168.1.151" {
+		t.Fatalf("切到 enp2s0 后 IP 没跟上：%s", u.cfg.ServerIP)
+	}
+
+	// 再切回 enp3s0 → 记忆整套套用，下拉也停在它上面
+	u.cfg.RememberIface(u.cfg.Iface)
+	u.iface = ifaceLabel(enp3)
+	u.applyIface(enp3)
+	if u.cfg.ServerIP != "192.168.5.1" || u.cfg.PoolStart != "192.168.5.2" || u.cfg.Broadcast != "192.168.5.255" {
+		t.Fatalf("切回 enp3s0 没套用记忆：%s / %s / %s", u.cfg.ServerIP, u.cfg.PoolStart, u.cfg.Broadcast)
+	}
+	if u.iface != ifaceLabel(enp3) {
+		t.Fatalf("下拉弹回了 %q", u.iface)
+	}
+}

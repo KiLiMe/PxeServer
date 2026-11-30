@@ -6,6 +6,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 )
@@ -14,6 +15,15 @@ import (
 type Config struct {
 	ProxyDHCP  bool `json:"proxy_dhcp"`  // 只应答 PXE 客户端、不分配地址，可与路由器 DHCP 共存
 	HTTPEnable bool `json:"http_enable"` // 同时用 HTTP 提供启动文件（wimboot / iPXE kernel 必需）
+
+	// Iface 是界面「网卡」下拉选中的网卡名（如 "enp3s0"），空串表示手动填写。
+	// 光是记住 ServerIP 不够：网线没插、静态 IP 还没生效时地址会被探测成别的网卡，
+	// 用户选的那块网卡就“掉”了。名字在、地址不在也要认得出是同一块网卡。
+	Iface string `json:"iface"`
+
+	// IfaceProfiles 按网卡名记下上次用的地址参数（见 IfaceProfile）。
+	// 它不是界面控件：选中网卡时套用、离开时回写，换回那块网卡就能直接用。
+	IfaceProfiles map[string]IfaceProfile `json:"iface_profiles,omitempty"`
 
 	ServerIP   string `json:"server_ip"`   // Option 54；留空则自动探测
 	PoolStart  string `json:"pool_start"`  // DHCP 地址池起始
@@ -56,6 +66,9 @@ type Config struct {
 	// 和用户配置存在同一个 config.json 里，但只能由 SetRuntime 改写；
 	// Save 时会沿用磁盘上的值，所以界面保存不会把它冲掉。
 	Runtime Runtime `json:"runtime"`
+
+	// notes 是 Normalize 自动纠偏时的说明，只在本进程内用，不落盘也不参与脏检查。
+	notes []string
 }
 
 // Runtime 记录跨进程可见的运行态：提权后的防火墙子进程写它，
@@ -65,6 +78,97 @@ type Runtime struct {
 	DebugAddr string `json:"debug_addr"`
 	// FirewallExe 是上次按程序路径放行成功的 exe 路径；非管理员进程据此判断放行状态。
 	FirewallExe string `json:"firewall_exe"`
+}
+
+// IfaceProfile 是按网卡记下的一套地址参数：换网卡时真正会变的只有这五项。
+// 启动文件、根目录、语言这些属于整机设置，不进来：否则在 A 网卡改了启动文件，
+// 插回 B 网卡还是旧值，比不记住更乱。
+// 字段全部可空：空值表示“这一项没记过”，套用时保持当前值不动。
+type IfaceProfile struct {
+	ServerIP   string `json:"server_ip,omitempty"`
+	PoolStart  string `json:"pool_start,omitempty"`
+	PoolSize   int    `json:"pool_size,omitempty"`
+	SubnetMask string `json:"subnet_mask,omitempty"`
+	Broadcast  string `json:"broadcast,omitempty"`
+}
+
+// RememberIface 把当前这套地址参数记到 name 名下——切走网卡、保存配置时调。
+// 网卡名为空（手动填写）时什么都不做：没有可记的网卡。
+func (c *Config) RememberIface(name string) {
+	if name == "" {
+		return
+	}
+	if c.IfaceProfiles == nil {
+		c.IfaceProfiles = map[string]IfaceProfile{}
+	}
+	c.IfaceProfiles[name] = IfaceProfile{
+		ServerIP:   c.ServerIP,
+		SubnetMask: c.SubnetMask,
+		Broadcast:  c.Broadcast,
+		PoolStart:  c.PoolStart,
+		PoolSize:   c.PoolSize,
+	}
+}
+
+// RecallIface 套用 name 记下的参数，报告是否真套用了。
+// 空字段一律跳过：用户只存了服务器 IP 时，不能让地址池 / 掩码被清空。
+func (c *Config) RecallIface(name string) bool {
+	p, ok := c.IfaceProfiles[name]
+	if name == "" || !ok || p == (IfaceProfile{}) {
+		return false
+	}
+	if p.ServerIP != "" {
+		c.ServerIP = p.ServerIP
+	}
+	if p.SubnetMask != "" {
+		c.SubnetMask = p.SubnetMask
+	}
+	if p.Broadcast != "" {
+		c.Broadcast = p.Broadcast
+	}
+	if p.PoolStart != "" {
+		c.PoolStart = p.PoolStart
+	}
+	if p.PoolSize > 0 {
+		c.PoolSize = p.PoolSize
+	}
+	return true
+}
+
+// invalidField 检查记忆里的地址，返回第一个不可用的字段名（空串表示能用）。
+// 不校验“与本站同子网”：那块网卡现在可能没插线，地址在它自己那套里自洽就行。
+func (p IfaceProfile) invalidField() string {
+	for _, f := range []struct{ name, val string }{
+		{"server_ip", p.ServerIP},
+		{"subnet_mask", p.SubnetMask},
+		{"broadcast", p.Broadcast},
+		{"pool_start", p.PoolStart},
+	} {
+		if f.val != "" && net.ParseIP(f.val).To4() == nil {
+			return f.name
+		}
+	}
+	if p.PoolSize < 0 || p.PoolSize > 254 {
+		return "pool_size"
+	}
+	return ""
+}
+
+// AdoptAddress 采用网卡的当前地址：服务器 IP、掩码、广播，以及还指着旧服务器的
+// 下一跳 / 网关 / DNS。返回被替掉的旧服务器 IP。
+func (c *Config) AdoptAddress(ip, mask, broadcast string) string {
+	old := c.ServerIP
+	c.ServerIP, c.SubnetMask, c.Broadcast = ip, mask, broadcast
+	if c.NextServer == "" || c.NextServer == old {
+		c.NextServer = ip
+	}
+	if c.Router == old {
+		c.Router = ip
+	}
+	if c.DNS == old {
+		c.DNS = ip
+	}
+	return old
 }
 
 // Default 返回首次运行时使用的配置：默认自己发 IP（普通 DHCP）。
@@ -112,7 +216,28 @@ func (c *Config) Clone() *Config {
 	for k, file := range c.BootFileByArch {
 		v.BootFileByArch[k] = file
 	}
+	v.notes = append([]string(nil), c.notes...)
+	// 网卡记忆表同样是引用类型：不深拷的话，“改草稿再保存”会连带改掉界面上的配置。
+	if c.IfaceProfiles != nil {
+		v.IfaceProfiles = make(map[string]IfaceProfile, len(c.IfaceProfiles))
+		for k, p := range c.IfaceProfiles {
+			v.IfaceProfiles[k] = p
+		}
+	}
 	return &v
+}
+
+// note 记录一条自动纠偏说明，由 Normalize 在把越界值拉回合法范围时调用。
+// 纠偏不能静默：用户看得见日志才知道程序替自己改了什么。
+func (c *Config) note(format string, args ...any) {
+	c.notes = append(c.notes, fmt.Sprintf(format, args...))
+}
+
+// Notes 返回并清空纠偏说明，调用方负责写进日志。
+func (c *Config) Notes() []string {
+	n := c.notes
+	c.notes = nil
+	return n
 }
 
 // BootFileFor 按客户端架构取启动文件，先看架构表再看全局默认值。

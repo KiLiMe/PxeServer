@@ -264,14 +264,14 @@ func (msgs Messages) IfaceNotFound() string {
 	return Catalog.Format(msgs.locale, "ifaceNotFound", nil)
 }
 
-// IfaceNoIPv4 says "此网卡没有可用 IPv4 地址和掩码，网络参数未改动"
+// IfaceNoIPv4 says "已选中网卡 {name}，但它当前没有 IPv4 地址；请在「服务器 IP…"
 // in the language the app shows.
-func IfaceNoIPv4() string { return In(i18n.Locale()).IfaceNoIPv4() }
+func IfaceNoIPv4(name string) string { return In(i18n.Locale()).IfaceNoIPv4(name) }
 
-// IfaceNoIPv4 says "此网卡没有可用 IPv4 地址和掩码，网络参数未改动"
+// IfaceNoIPv4 says "已选中网卡 {name}，但它当前没有 IPv4 地址；请在「服务器 IP…"
 // in the language of msgs.
-func (msgs Messages) IfaceNoIPv4() string {
-	return Catalog.Format(msgs.locale, "ifaceNoIPv4", nil)
+func (msgs Messages) IfaceNoIPv4(name string) string {
+	return Catalog.Format(msgs.locale, "ifaceNoIPv4", map[string]any{"name": name})
 }
 
 // IfaceApplied says "已按网卡 {name} 填入网络参数，点击保存配置后生效"
@@ -282,6 +282,26 @@ func IfaceApplied(name string) string { return In(i18n.Locale()).IfaceApplied(na
 // in the language of msgs.
 func (msgs Messages) IfaceApplied(name string) string {
 	return Catalog.Format(msgs.locale, "ifaceApplied", map[string]any{"name": name})
+}
+
+// IfaceProfileApplied says "已套用上次在网卡 {name} 上的设置"
+// in the language the app shows.
+func IfaceProfileApplied(name string) string { return In(i18n.Locale()).IfaceProfileApplied(name) }
+
+// IfaceProfileApplied says "已套用上次在网卡 {name} 上的设置"
+// in the language of msgs.
+func (msgs Messages) IfaceProfileApplied(name string) string {
+	return Catalog.Format(msgs.locale, "ifaceProfileApplied", map[string]any{"name": name})
+}
+
+// IfaceProfileNoLink says "已套用上次在网卡 {name} 上的设置；该网卡当前没有 IPv4，插上网线后即可使用"
+// in the language the app shows.
+func IfaceProfileNoLink(name string) string { return In(i18n.Locale()).IfaceProfileNoLink(name) }
+
+// IfaceProfileNoLink says "已套用上次在网卡 {name} 上的设置；该网卡当前没有 IPv4，插上网线后即可使用"
+// in the language of msgs.
+func (msgs Messages) IfaceProfileNoLink(name string) string {
+	return Catalog.Format(msgs.locale, "ifaceProfileNoLink", map[string]any{"name": name})
 }
 
 // IfaceDown says "未连接"
@@ -722,6 +742,16 @@ func SavedNotStarted(msg string) string { return In(i18n.Locale()).SavedNotStart
 // in the language of msgs.
 func (msgs Messages) SavedNotStarted(msg string) string {
 	return Catalog.Format(msgs.locale, "savedNotStarted", map[string]any{"msg": msg})
+}
+
+// ConfigLoadFailed says "配置读取失败：{msg}（已临时使用默认配置，磁盘上的 config.json 未改动）"
+// in the language the app shows.
+func ConfigLoadFailed(msg string) string { return In(i18n.Locale()).ConfigLoadFailed(msg) }
+
+// ConfigLoadFailed says "配置读取失败：{msg}（已临时使用默认配置，磁盘上的 config.json 未改动）"
+// in the language of msgs.
+func (msgs Messages) ConfigLoadFailed(msg string) string {
+	return Catalog.Format(msgs.locale, "configLoadFailed", map[string]any{"msg": msg})
 }
 
 // SavedStarted says "配置已保存，服务已启动"
@@ -1526,16 +1556,52 @@ func (msgs Messages) ErrNoServerIP() string {
 	return Catalog.Format(msgs.locale, "errNoServerIP", nil)
 }
 
-// ErrPoolSubnet says "地址池起始 {start} 与本机 {server}/{mask} 不在同一子网"
+// NoteBroadcastMoved says "广播地址 {start} 不在服务器 {server}/{mask} 的子网内，已改为 {fixed}"
 // in the language the app shows.
-func ErrPoolSubnet(start string, server string, mask string) string {
-	return In(i18n.Locale()).ErrPoolSubnet(start, server, mask)
+func NoteBroadcastMoved(start string, server string, mask string, fixed string) string {
+	return In(i18n.Locale()).NoteBroadcastMoved(start, server, mask, fixed)
 }
 
-// ErrPoolSubnet says "地址池起始 {start} 与本机 {server}/{mask} 不在同一子网"
+// NoteBroadcastMoved says "广播地址 {start} 不在服务器 {server}/{mask} 的子网内，已改为 {fixed}"
 // in the language of msgs.
-func (msgs Messages) ErrPoolSubnet(start string, server string, mask string) string {
-	return Catalog.Format(msgs.locale, "errPoolSubnet", map[string]any{"start": start, "server": server, "mask": mask})
+func (msgs Messages) NoteBroadcastMoved(start string, server string, mask string, fixed string) string {
+	return Catalog.Format(msgs.locale, "noteBroadcastMoved", map[string]any{"start": start, "server": server, "mask": mask, "fixed": fixed})
+}
+
+// NotePoolMoved says "地址池起始 {start} 不在服务器 {server}/{mask} 的子网内，已改为 {fixed}"
+// in the language the app shows.
+func NotePoolMoved(start string, server string, mask string, fixed string) string {
+	return In(i18n.Locale()).NotePoolMoved(start, server, mask, fixed)
+}
+
+// NotePoolMoved says "地址池起始 {start} 不在服务器 {server}/{mask} 的子网内，已改为 {fixed}"
+// in the language of msgs.
+func (msgs Messages) NotePoolMoved(start string, server string, mask string, fixed string) string {
+	return Catalog.Format(msgs.locale, "notePoolMoved", map[string]any{"start": start, "server": server, "mask": mask, "fixed": fixed})
+}
+
+// NoteIfaceProfileDropped says "网卡 {name} 记住的参数无效（{field}），已丢弃"
+// in the language the app shows.
+func NoteIfaceProfileDropped(name string, field string) string {
+	return In(i18n.Locale()).NoteIfaceProfileDropped(name, field)
+}
+
+// NoteIfaceProfileDropped says "网卡 {name} 记住的参数无效（{field}），已丢弃"
+// in the language of msgs.
+func (msgs Messages) NoteIfaceProfileDropped(name string, field string) string {
+	return Catalog.Format(msgs.locale, "noteIfaceProfileDropped", map[string]any{"name": name, "field": field})
+}
+
+// NoteIfaceIPFollowed says "服务器 IP 已跟随网卡 {name} 的当前地址从 {old} 改为 {ip}"
+// in the language the app shows.
+func NoteIfaceIPFollowed(name string, old string, ip string) string {
+	return In(i18n.Locale()).NoteIfaceIPFollowed(name, old, ip)
+}
+
+// NoteIfaceIPFollowed says "服务器 IP 已跟随网卡 {name} 的当前地址从 {old} 改为 {ip}"
+// in the language of msgs.
+func (msgs Messages) NoteIfaceIPFollowed(name string, old string, ip string) string {
+	return Catalog.Format(msgs.locale, "noteIfaceIPFollowed", map[string]any{"name": name, "old": old, "ip": ip})
 }
 
 // ErrPoolStartZero says "地址池起始 {start} 的最后一段必须 >= 1"

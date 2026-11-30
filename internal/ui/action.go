@@ -86,6 +86,8 @@ func (u *UI) saveAndStart(start bool) {
 		return
 	}
 	u.cfg.LeaseTime = uint32(lease)
+	// 手改过的地址参数顺手记到当前网卡名下：下次插回这根线直接套用。
+	u.cfg.RememberIface(u.cfg.Iface)
 	draft := u.cfg.Clone()
 	privilegedOK, setcap := u.privilegedOK, u.setcapHint()
 	u.async(func() result {
@@ -101,7 +103,7 @@ func (u *UI) saveAndStart(start bool) {
 				u.menuSaved = ""
 			}
 			u.ifaces = u.app.ListInterfaces()
-			u.syncIface()
+			u.alignIface()
 			u.Refresh()
 		}
 		if !start {

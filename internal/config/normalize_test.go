@@ -36,7 +36,6 @@ func TestNormalizeRejectsBadPool(t *testing.T) {
 		}, "越过"},
 		{"池包含本机", func(c *Config) { c.PoolStart = "192.168.5.1" }, "包含了"},
 		{"池大小超限", func(c *Config) { c.PoolSize = 300 }, "超过一个 C 段"},
-		{"池不在同网段", func(c *Config) { c.PoolStart = "192.168.6.2" }, "不在同一子网"},
 		{"起始为 0", func(c *Config) { c.PoolStart = "192.168.5.0" }, "必须 >= 1"},
 		{"HTTP 端口占 TFTP", func(c *Config) { c.HTTPPort = 69 }, "不能占用"},
 		{"端口越界", func(c *Config) { c.HTTPPort = 99999 }, "超出范围"},
@@ -55,6 +54,37 @@ func TestNormalizeRejectsBadPool(t *testing.T) {
 	}
 }
 
+func TestNormalizeMovesPoolIntoSubnet(t *testing.T) {
+	// 换了网卡、或静态 IP 还没生效时，旧地址池会落在别的网段。
+	// 这种情况不能报错：上层会回落默认值，把用户手填的网卡和 IP 一起丢掉。
+	c := baseCfg()
+	c.PoolStart = "192.168.6.2"
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("跨网段地址池不应报错: %v", err)
+	}
+	if c.PoolStart != "192.168.5.2" {
+		t.Fatalf("地址池应被拉回本子网 .2，实际 %q", c.PoolStart)
+	}
+	notes := c.Notes()
+	if len(notes) != 1 || !strings.Contains(notes[0], "192.168.6.2") {
+		t.Fatalf("纠偏说明缺失或不对: %#v", notes)
+	}
+	if len(c.Notes()) != 0 {
+		t.Fatal("Notes 应一次取完就清空")
+	}
+
+	// 网关占了 .2 时要跳到 .3，不能把地址池落在网关身上。
+	c = baseCfg()
+	c.Router = "192.168.5.2"
+	c.PoolStart = "192.168.6.2"
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("跨网段地址池不应报错: %v", err)
+	}
+	if c.PoolStart != "192.168.5.3" {
+		t.Fatalf("网关占 .2 时地址池应为 .3，实际 %q", c.PoolStart)
+	}
+}
+
 func TestNormalizeAcceptsSanePool(t *testing.T) {
 	c := baseCfg()
 	if err := c.Normalize(); err != nil {
@@ -67,5 +97,49 @@ func TestNormalizeAcceptsSanePool(t *testing.T) {
 	c.PoolSize = 7
 	if err := c.Normalize(); err != nil {
 		t.Fatalf("合法 /25 配置被拒: %v", err)
+	}
+}
+
+// TestNormalizeDropsBadIfaceProfile 验证记忆表坏一套只丢那套：
+// 这块网卡现在可能没插线，地址在它自己那套里自洽就行，不与本站比。
+func TestNormalizeDropsBadIfaceProfile(t *testing.T) {
+	c := baseCfg()
+	c.IfaceProfiles = map[string]IfaceProfile{
+		"enp3s0": {
+			ServerIP:   "192.168.5.1",
+			SubnetMask: "255.255.255.0",
+			Broadcast:  "192.168.5.255",
+			PoolStart:  "192.168.5.2",
+			PoolSize:   10,
+		},
+		"bad-mask": {SubnetMask: "255.255.255"},
+		"bad-size": {PoolSize: 999},
+	}
+
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("坏记忆表不应让整份配置报错: %v", err)
+	}
+	if _, ok := c.IfaceProfiles["enp3s0"]; !ok {
+		t.Fatal("正常的记忆被误删")
+	}
+	if _, ok := c.IfaceProfiles["bad-mask"]; ok {
+		t.Fatal("掩码非法的记忆应被丢弃")
+	}
+	if _, ok := c.IfaceProfiles["bad-size"]; ok {
+		t.Fatal("地址池大小越界的记忆应被丢弃")
+	}
+	notes := c.Notes()
+	if len(notes) != 2 {
+		t.Fatalf("丢两套应留两条说明，实际 %#v", notes)
+	}
+
+	// 空表归一成 nil：既不落盘，界面也不会看到空 map。
+	c = baseCfg()
+	c.IfaceProfiles = map[string]IfaceProfile{"x": {ServerIP: "nope"}}
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("坏记忆表不应报错: %v", err)
+	}
+	if c.IfaceProfiles != nil {
+		t.Fatalf("空表应归为 nil，实际 %#v", c.IfaceProfiles)
 	}
 }
