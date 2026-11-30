@@ -106,6 +106,12 @@ func (c *Config) Normalize() error {
 				c.note("%s", locales.NoteBroadcastMoved(c.Broadcast, c.ServerIP, c.SubnetMask, fixed))
 				c.Broadcast = fixed
 			}
+			// next_server 同理，但后果更直接：客户端会拿着本网段的 IP 去这个地址取
+			// 启动文件，而 PXE 阶段它还没有路由，跨网段就是死路（表现为取不到文件）。
+			if ns := net.ParseIP(c.NextServer).To4(); ns != nil && (netaddr.ToU32(ns)&maskU) != netU {
+				c.note("%s", locales.NoteNextServerMoved(c.NextServer, c.ServerIP, c.SubnetMask, c.ServerIP))
+				c.NextServer = c.ServerIP
+			}
 			startU := netaddr.ToU32(start)
 			if (startU & maskU) != netU {
 				// 换了网卡、或静态 IP 还没生效时，旧地址池会落在别的网段。

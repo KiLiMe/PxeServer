@@ -143,3 +143,29 @@ func TestNormalizeDropsBadIfaceProfile(t *testing.T) {
 		t.Fatalf("空表应归为 nil，实际 %#v", c.IfaceProfiles)
 	}
 }
+
+// TestNormalizeMovesNextServerIntoSubnet 覆盖“选了网卡但 next_server 留在上一块网卡”
+// 这种错位：DHCP 会把客户端指向一个跨网段的地址，PXE 阶段客户端没有路由，取不到文件。
+func TestNormalizeMovesNextServerIntoSubnet(t *testing.T) {
+	c := baseCfg()
+	c.NextServer = "192.168.1.151"
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("跨网段 next_server 不应报错: %v", err)
+	}
+	if c.NextServer != "192.168.5.1" {
+		t.Fatalf("next_server 应回到服务器 IP，实际 %q", c.NextServer)
+	}
+	if notes := c.Notes(); len(notes) != 1 || !strings.Contains(notes[0], "192.168.1.151") {
+		t.Fatalf("纠偏说明缺失或不对: %#v", notes)
+	}
+
+	// 同子网内的显式值（比如另一台机器兼 TFTP）必须原样保留。
+	c = baseCfg()
+	c.NextServer = "192.168.5.9"
+	if err := c.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if c.NextServer != "192.168.5.9" {
+		t.Fatalf("同子网的 next_server 不该动，实际 %q", c.NextServer)
+	}
+}

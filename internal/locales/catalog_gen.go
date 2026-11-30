@@ -1580,6 +1580,18 @@ func (msgs Messages) NotePoolMoved(start string, server string, mask string, fix
 	return Catalog.Format(msgs.locale, "notePoolMoved", map[string]any{"start": start, "server": server, "mask": mask, "fixed": fixed})
 }
 
+// NoteNextServerMoved says "Next server {start} 不在服务器 {server}/{mask} 的子网内（客户端拿不到路由），已改为 {fixed}"
+// in the language the app shows.
+func NoteNextServerMoved(start string, server string, mask string, fixed string) string {
+	return In(i18n.Locale()).NoteNextServerMoved(start, server, mask, fixed)
+}
+
+// NoteNextServerMoved says "Next server {start} 不在服务器 {server}/{mask} 的子网内（客户端拿不到路由），已改为 {fixed}"
+// in the language of msgs.
+func (msgs Messages) NoteNextServerMoved(start string, server string, mask string, fixed string) string {
+	return Catalog.Format(msgs.locale, "noteNextServerMoved", map[string]any{"start": start, "server": server, "mask": mask, "fixed": fixed})
+}
+
 // NoteIfaceProfileDropped says "网卡 {name} 记住的参数无效（{field}），已丢弃"
 // in the language the app shows.
 func NoteIfaceProfileDropped(name string, field string) string {

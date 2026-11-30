@@ -205,6 +205,8 @@
   "@noteBroadcastMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
   "notePoolMoved": "地址池起始 {start} 不在服务器 {server}/{mask} 的子网内，已改为 {fixed}",
   "@notePoolMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
+  "noteNextServerMoved": "Next server {start} 不在服务器 {server}/{mask} 的子网内（客户端拿不到路由），已改为 {fixed}",
+  "@noteNextServerMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
   "noteIfaceProfileDropped": "网卡 {name} 记住的参数无效（{field}），已丢弃",
   "@noteIfaceProfileDropped": { "placeholders": { "name": { "type": "String" }, "field": { "type": "String" } } },
   "noteIfaceIPFollowed": "服务器 IP 已跟随网卡 {name} 的当前地址从 {old} 改为 {ip}",

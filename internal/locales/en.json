@@ -179,6 +179,8 @@
   "@noteBroadcastMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
   "notePoolMoved": "Pool start {start} is outside the subnet of {server}/{mask}; changed to {fixed}",
   "@notePoolMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
+  "noteNextServerMoved": "Next server {start} is outside the subnet of {server}/{mask} (clients have no route to it); changed to {fixed}",
+  "@noteNextServerMoved": { "placeholders": { "start": { "type": "String" }, "server": { "type": "String" }, "mask": { "type": "String" }, "fixed": { "type": "String" } } },
   "noteIfaceProfileDropped": "The saved settings for {name} are invalid ({field}) and were discarded",
   "@noteIfaceProfileDropped": { "placeholders": { "name": { "type": "String" }, "field": { "type": "String" } } },
   "noteIfaceIPFollowed": "Server IP followed the current address of {name}: {old} → {ip}",

@@ -117,6 +117,7 @@ func (c *Config) RecallIface(name string) bool {
 	if name == "" || !ok || p == (IfaceProfile{}) {
 		return false
 	}
+	old := c.ServerIP
 	if p.ServerIP != "" {
 		c.ServerIP = p.ServerIP
 	}
@@ -132,7 +133,23 @@ func (c *Config) RecallIface(name string) bool {
 	if p.PoolSize > 0 {
 		c.PoolSize = p.PoolSize
 	}
+	c.followServer(old)
 	return true
+}
+
+// followServer 把还指着 old 的 next_server / 网关 / DNS 挪到新的 server_ip，
+// 用户单独指定过的（不等于 old）不动。切网卡时若不做这一步，next_server 会留在
+// 上一块网卡的地址上，客户端拿着本网段的 IP 却被指向另一个网段、根本连不上。
+func (c *Config) followServer(old string) {
+	if c.NextServer == "" || c.NextServer == old {
+		c.NextServer = c.ServerIP
+	}
+	if c.Router == old {
+		c.Router = c.ServerIP
+	}
+	if c.DNS == old {
+		c.DNS = c.ServerIP
+	}
 }
 
 // invalidField 检查记忆里的地址，返回第一个不可用的字段名（空串表示能用）。
@@ -159,15 +176,7 @@ func (p IfaceProfile) invalidField() string {
 func (c *Config) AdoptAddress(ip, mask, broadcast string) string {
 	old := c.ServerIP
 	c.ServerIP, c.SubnetMask, c.Broadcast = ip, mask, broadcast
-	if c.NextServer == "" || c.NextServer == old {
-		c.NextServer = ip
-	}
-	if c.Router == old {
-		c.Router = ip
-	}
-	if c.DNS == old {
-		c.DNS = ip
-	}
+	c.followServer(old)
 	return old
 }
 

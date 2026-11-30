@@ -89,3 +89,32 @@ func TestIfaceProfileRoundTrip(t *testing.T) {
 		t.Fatal("没记过的网卡不应套用任何东西")
 	}
 }
+
+// 切网卡时 next_server 必须跟着新的 server_ip 走，否则客户端拿到本网段的 IP、
+// 却被指向上一块网卡的地址（跨网段，连都连不上）。
+func TestRecallIfaceFollowsServer(t *testing.T) {
+	tests := []struct {
+		name                          string
+		nextServer, router, dns       string
+		wantNext, wantRouter, wantDNS string
+	}{
+		{"还指着旧服务器", "192.168.1.151", "192.168.1.151", "192.168.1.151", "192.168.5.1", "192.168.5.1", "192.168.5.1"},
+		{"空着", "", "", "", "192.168.5.1", "", ""},
+		{"用户单独指定", "10.0.0.9", "10.0.0.1", "10.0.0.2", "10.0.0.9", "10.0.0.1", "10.0.0.2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Default()
+			c.ServerIP, c.NextServer, c.Router, c.DNS = "192.168.1.151", tt.nextServer, tt.router, tt.dns
+			c.IfaceProfiles = map[string]IfaceProfile{"enp3s0": {ServerIP: "192.168.5.1"}}
+			c.RecallIface("enp3s0")
+			if c.ServerIP != "192.168.5.1" {
+				t.Fatalf("server_ip 未套用：%s", c.ServerIP)
+			}
+			if c.NextServer != tt.wantNext || c.Router != tt.wantRouter || c.DNS != tt.wantDNS {
+				t.Fatalf("next/router/dns = %s/%s/%s，期望 %s/%s/%s",
+					c.NextServer, c.Router, c.DNS, tt.wantNext, tt.wantRouter, tt.wantDNS)
+			}
+		})
+	}
+}
