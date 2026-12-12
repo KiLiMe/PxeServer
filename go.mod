@@ -24,3 +24,7 @@ require (
 )
 
 tool github.com/egoist/mygo/cmd/mygo
+
+// Our fork of mygo (the branch my-go-custom-gtk3): one mygo for the whole
+// workspace, so the library and `go tool mygo` are the ones wt-go builds on.
+replace github.com/egoist/mygo => github.com/KiLiMe/mygo v0.9.1-0.20261204082120-680cb128acef
