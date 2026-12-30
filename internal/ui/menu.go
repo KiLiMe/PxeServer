@@ -3,7 +3,7 @@ package ui
 import (
 	"path/filepath"
 
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/locales"
 )
@@ -20,11 +20,11 @@ func (u *UI) currentMenuPath() string {
 func (u *UI) configuredMenuPath() string { return filepath.Join(u.cfg.TFTPRoot, u.cfg.MenuFile) }
 func (u *UI) menuDirty() bool            { return u.menuLoaded && u.menu != u.menuSaved }
 
-func (u *UI) menuView(c *ui.Context) {
-	section(c, locales.SectionMenu(), func() {
-		ui.Row(c).Gap(8).Children(func() {
+func (u *UI) menuView() {
+	section(locales.SectionMenu(), func() {
+		ui.Row().Gap(8).Children(func() {
 			current := u.currentMenuPath()
-			ui.Button(c, locales.LoadFile()).OnClick(func() {
+			if ui.Button(locales.LoadFile()).Clicked() {
 				u.async(func() result {
 					path := u.currentMenuPath()
 					menu := u.app.ReadMenuFile()
@@ -35,16 +35,16 @@ func (u *UI) menuView(c *ui.Context) {
 						u.menuLoaded = true
 					})
 				})
-			})
-			ui.Button(c, locales.OpenEditor()).OnClick(func() {
+			}
+			if ui.Button(locales.OpenEditor()).Clicked() {
 				u.async(func() result {
 					if msg := u.app.OpenMenuFile(); msg != "" {
 						return failed(msg)
 					}
 					return ok(locales.MenuOpened(), nil)
 				})
-			})
-			ui.Button(c, locales.SaveMenu()).Disabled(!u.menuLoaded || u.menuPath != current || u.configuredMenuPath() != current).OnClick(func() {
+			}
+			if ui.Button(locales.SaveMenu()).Disabled(!u.menuLoaded || u.menuPath != current || u.configuredMenuPath() != current).Clicked() {
 				menu := u.menu
 				u.async(func() result {
 					if errMsg := u.app.WriteMenuFile(menu); errMsg != "" {
@@ -52,15 +52,15 @@ func (u *UI) menuView(c *ui.Context) {
 					}
 					return ok(locales.MenuSaved(), func() { u.menuSaved = menu })
 				})
-			})
+			}
 		})
 		if u.menuDirty() {
-			hintBox(c, locales.MenuUnsaved(), msgWarn)
+			hintBox(locales.MenuUnsaved(), msgWarn)
 		}
 		if u.menuLoaded {
-			ui.TextArea(c, &u.menu).Height(420)
+			ui.TextArea(&u.menu, locales.SectionMenu(), "").Height(420)
 		} else {
-			ui.Text(c, locales.MenuHint()).Wrap()
+			ui.Wrap(locales.MenuHint())
 		}
 	})
 }

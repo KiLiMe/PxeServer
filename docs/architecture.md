@@ -6,9 +6,9 @@
 
 | | `PxeServer.exe` | `pxed.exe` |
 | --- | --- | --- |
-| 入口 | `main.go`（mygo 原生界面） | `cmd/pxed/main.go`（无界面 CLI） |
+| 入口 | `main.go`（Viva 原生界面） | `cmd/pxed/main.go`（无界面 CLI） |
 | 日志 | 界面 + `PXE-server.log`（>2 MB 轮转 `.old`） | stdout / stderr |
-| 启动参数 | `-capture <png>` `-debug-port <port>` `-firewall-apply` `-firewall-remove` | `-config` `-root` `-no-http` `-selftest` `-version` |
+| 启动参数 | `-debug-port <port>` `-firewall-apply` `-firewall-remove` | `-config` `-root` `-no-http` `-selftest` `-version` |
 | 服务行为 | 按配置决定是否自启（默认手动点启动） | 总是立刻启动 |
 
 ## DHCP / ProxyDHCP 核心实现

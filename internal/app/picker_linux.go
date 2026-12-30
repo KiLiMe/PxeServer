@@ -75,15 +75,34 @@ func pickerArgs(bin, title, start string) []string {
 	return args
 }
 
-// pickFolderExternal 用桌面对应的外部选择器选目录。
-// handled=false 表示这台机器上没有能用的外部选择器（桌面不认识、或程序没装），
-// 调用方应回落到内建的 GTK 对话框。handled=true 时 path 为空即「用户取消」。
-func pickFolderExternal(title, start string) (path string, handled bool) {
-	bin := desktopPicker(os.Getenv("XDG_CURRENT_DESKTOP"))
-	if bin == "" && os.Getenv("KDE_FULL_SESSION") != "" {
+// pickerBin 挑这次该用哪个外部选择器：桌面认得出就用它（没装就放弃）；
+// 桌面认不出来（sway / Hyprland / 精简 WM）时，谁装了就用谁——
+// 都比落到 xdg-desktop-portal 强：带 cap_net_bind_service 的进程会被门户拒服务。
+func pickerBin(desktop, kdeSession string, look func(string) (string, error)) string {
+	want := desktopPicker(desktop)
+	if want == "" && kdeSession != "" {
 		// KDE 的兜底标记：某些会话里 XDG_CURRENT_DESKTOP 是空的。
-		bin = "kdialog"
+		want = "kdialog"
 	}
+	if want != "" {
+		if _, err := look(want); err == nil {
+			return want
+		}
+		return ""
+	}
+	for _, candidate := range []string{"zenity", "kdialog"} {
+		if _, err := look(candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// pickFolderExternal 用外部选择器（kdialog / zenity）选目录。
+// handled=false 表示这台机器上没有能用的外部选择器，调用方应回落到 Viva 的
+// 系统目录选择器。handled=true 时 path 为空即「用户取消」。
+func pickFolderExternal(title, start string) (path string, handled bool) {
+	bin := pickerBin(os.Getenv("XDG_CURRENT_DESKTOP"), os.Getenv("KDE_FULL_SESSION"), exec.LookPath)
 	if bin == "" {
 		return "", false
 	}

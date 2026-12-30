@@ -5,7 +5,6 @@
 package ui
 
 import (
-	"github.com/egoist/mygo"
 	"pxeserv/internal/locales"
 )
 
@@ -24,7 +23,7 @@ func (u *UI) grantPrivileges() {
 // copySetcapHint 把手工命令放进剪贴板：没装 polkit（SSH、精简桌面）时
 // 「一键授权」不可用，用户至少要能一键拿到命令去终端里贴。
 func (u *UI) copySetcapHint() {
-	mygo.Clipboard.WriteText(u.setcapHint())
+	u.app.CopyText(u.setcapHint())
 	u.setMsg(msgSuccess, locales.PrivilegedCopyCmdDone())
 }
 

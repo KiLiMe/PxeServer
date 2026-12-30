@@ -8,15 +8,18 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	vapp "github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/ui"
+
 	"pxeserv/internal/app"
 	"pxeserv/internal/config"
 	"pxeserv/internal/locales"
 	"pxeserv/internal/netif"
 )
 
-// 选项卡顺序与视图里 Segmented 的参数一一对应；调整顺序时两处一起改。
+// 选项卡的一组取值（同时是页面分发的依据）；调整顺序时这里一起改。
+var tabValues = []int{tabHome, tabLeases, tabMenu, tabArch, tabLogs, tabSettings, tabAbout}
+
 const (
 	tabHome = iota
 	tabLeases
@@ -31,7 +34,8 @@ type UI struct {
 	savedKey                  string
 	tasks                     sync.WaitGroup
 	app                       *app.App
-	Win                       *mygo.Window
+	invalid                   *vapp.Invalidator
+	delivery                  *vapp.Delivery
 	cfg                       config.Config
 	status                    app.Status
 	ifaces                    []netif.Iface
@@ -47,19 +51,45 @@ type UI struct {
 	privilegedGranted         bool // 本次运行里刚授权过：文件已有能力，但进程 CapEff 要重启才变
 	port, poolSize, leaseTime string
 	menu, archKey, archValue  string
-	pending                   []ui.Toast
 	lang                      string
 	menuLoaded                bool
 	menuPath, menuSaved       string
 	filter                    int
 	logs                      []app.LogLine
+	logsText                  string
 	logSeq                    uint64
+	toaster                   ui.Toaster
+	errText                   string // 操作失败的原因：留在页头直到用户关掉或下一条错误顶替
 }
 
 func New(a *app.App) *UI {
-	u := &UI{app: a, logs: a.Logs()}
+	u := &UI{app: a, logs: a.Logs(), invalid: new(vapp.Invalidator)}
 	u.adoptConfig()
 	return u
+}
+
+// Invalidator 是请求窗口重绘的入口，给窗口配置用。
+func (u *UI) Invalidator() *vapp.Invalidator { return u.invalid }
+
+// UseDelivery 挂上应用的投递通道：后台协程的结果经它回到窗口线程。
+func (u *UI) UseDelivery(d *vapp.Delivery) { u.delivery = d }
+
+// post 把 fn 交给窗口线程执行并请求重绘；没有窗口（测试）时直接执行。
+func (u *UI) post(fn func()) {
+	run := func() {
+		fn()
+		u.redraw()
+	}
+	if u.delivery != nil && u.delivery.Post(run) {
+		return
+	}
+	run()
+}
+
+func (u *UI) redraw() {
+	if u.invalid != nil {
+		u.invalid.Invalidate()
+	}
 }
 
 // adoptConfig 用 App 的配置副本刷新草稿，并把三个数字输入框对齐到配置值。
@@ -98,66 +128,107 @@ func (u *UI) Refresh() {
 }
 
 // appTheme 是界面统一主题：浅灰底、白色卡片、Windows 蓝强调色。
-func appTheme() *ui.Theme {
+func appTheme() ui.Theme {
 	t := ui.LightTheme()
-	t.Background = ui.Hex("#f3f5f7")
-	t.Surface = ui.Hex("#ffffff")
-	t.SurfaceHover = ui.Hex("#f0f4f8")
-	t.Border = ui.Hex("#dfe3e8")
-	t.Accent = ui.Hex("#0067c0")
-	t.Font = "Segoe UI Variable Text, Segoe UI, Microsoft YaHei"
-	t.FontSize = 13
-	t.Radius = 8
+	t.Background = ui.RGB(0xf3, 0xf5, 0xf7)
+	t.Card = ui.RGB(0xff, 0xff, 0xff)
+	t.Hover = ui.RGB(0xf0, 0xf4, 0xf8)
+	t.Border = ui.RGB(0xdf, 0xe3, 0xe8)
+	t.Primary = ui.RGB(0x00, 0x67, 0xc0)
+	t.Metrics.FontSizeM = 13
+	t.Metrics.RadiusControl = 8
+	t.Metrics.RadiusSurface = 8
 	return t
 }
 
-func (u *UI) View(c *ui.Context) {
-	c.SetTheme(appTheme())
-	u.flushToasts(c)
-	ui.Column(c).Fill().Padding(18).Gap(12).Disabled(!u.loaded || u.busy).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.AppTitle()).FontSize(20).Bold().Grow(1)
-			ui.Text(c, statusText(u.status))
+// page 是窗口的页面函数：每次重绘从状态重新声明整个界面。
+func (u *UI) page() {
+	ui.Column().Fill().Pad(18).Gap(12).Disabled(!u.loaded || u.busy).Children(func() {
+		ui.Row().Gap(10).Items(ui.Center).Children(func() {
+			ui.Text(locales.AppTitle()).FontSize(20).Bold().Grow(1)
+			ui.Text(statusText(u.status))
 			if u.loaded && u.dirty() {
-				ui.Text(c, "● "+locales.UnsavedBadge()).FontSize(12).TextColor(ui.Hex("#b54708"))
+				ui.Text("● " + locales.UnsavedBadge()).FontSize(12).Color(ui.RGB(0xb5, 0x47, 0x08))
 			}
-			ui.Button(c, locales.Start()).Disabled(u.busy || u.status.Running).OnClick(func() { u.saveAndStart(true) })
-			ui.Button(c, locales.Stop()).Disabled(u.busy || !u.status.Running).OnClick(func() {
+			if ui.Button(locales.Start()).Disabled(u.busy || u.status.Running).Clicked() {
+				u.saveAndStart(true)
+			}
+			if ui.Button(locales.Stop()).Disabled(u.busy || !u.status.Running).Clicked() {
 				u.async(func() result {
 					u.app.StopServices()
 					return ok(locales.ServicesStopped(), nil)
 				})
-			})
-			ui.Button(c, locales.SaveConfig()).Disabled(u.busy).OnClick(func() { u.saveAndStart(false) })
+			}
+			if ui.Button(locales.SaveConfig()).Disabled(u.busy).Clicked() {
+				u.saveAndStart(false)
+			}
 		})
-		ui.Segmented(c, &u.tab, locales.TabHome(), locales.TabLeases(), locales.TabBootMenu(), locales.TabArch(), locales.TabLogs(), locales.TabSettings(), locales.TabAbout()).FillWidth()
-		// 只有 Windows 有放行状态可查：进设置页时偷一次（不弹提示），其它平台不必要。
-		if u.tab == tabSettings && !u.firewallQueried && !u.busy && u.firewallSupported {
-			u.firewallTask(false, nil)
+		if u.errText != "" {
+			hintBox(u.errText, msgError, hintAction{locales.CloseToast(), func() { u.errText = "" }})
 		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(12).Padding(4).Children(func() {
+		if ui.Tabs(&u.tab, tabValues, tabTitle).FillWidth().Changed() {
+			u.tabChanged()
+		}
+		ui.Scroll().Grow(1).Children(func() {
+			ui.Column().FillWidth().Gap(12).Pad(4).Children(func() {
 				switch u.tab {
 				case tabHome:
-					u.home(c)
+					u.home()
 				case tabLeases:
-					u.leases(c)
+					u.leases()
 				case tabMenu:
-					u.menuView(c)
+					u.menuView()
 				case tabArch:
-					u.archView(c)
+					u.archView()
 				case tabLogs:
-					u.logView(c)
+					u.logView()
 				case tabSettings:
-					u.appSettings(c)
+					u.appSettings()
 				case tabAbout:
-					u.aboutView(c)
+					u.aboutView()
 				}
 			})
 		})
 	})
-	u.toastViewport(c)
+	ui.Toasts(&u.toaster)
 }
+
+// tabTitle 返回选项卡在界面语言里的标题。
+func tabTitle(tab int) string {
+	switch tab {
+	case tabHome:
+		return locales.TabHome()
+	case tabLeases:
+		return locales.TabLeases()
+	case tabMenu:
+		return locales.TabBootMenu()
+	case tabArch:
+		return locales.TabArch()
+	case tabLogs:
+		return locales.TabLogs()
+	case tabSettings:
+		return locales.TabSettings()
+	case tabAbout:
+		return locales.TabAbout()
+	}
+	return ""
+}
+
+// tabChanged 在用户切到「设置」页时静默刷新一次防火墙状态（只有 Windows 有可查的状态）。
+func (u *UI) tabChanged() {
+	if u.tab == tabSettings && !u.firewallQueried && !u.busy && u.firewallSupported {
+		u.firewallTask(false, nil)
+	}
+}
+
+// Page 是窗口的页面函数（PageConfig.View）。
+func (u *UI) Page() { u.page() }
+
+// Post 把后台协程的结果交给窗口线程执行并请求重绘。
+func (u *UI) Post(fn func()) { u.post(fn) }
+
+// Theme 返回界面统一主题（PageConfig.Theme 用）。
+func Theme() ui.Theme { return appTheme() }
 
 // Wait 等界面线程排队的异步任务收尾，避免退出时丢日志。
 func (u *UI) Wait() { u.tasks.Wait() }

@@ -34,17 +34,14 @@ func (a *App) StartServices() string {
 
 	services, err := pxe.Start(cfg, a.logAt)
 	if err != nil {
-		msg, title := err.Error(), locales.AppTitle()
+		msg := err.Error()
 		switch err.Stage {
 		case pxe.BootRoot:
 			msg = locales.BootRootUnusable(cfg.TFTPRoot, err.Err.Error())
-			title = locales.BootRootDialogTitle()
 		case pxe.DHCP:
 			msg = locales.DhcpStartFailed(err.Err.Error())
-			title = locales.DhcpFailDialogTitle()
 		}
 		a.Errorf("%v", err)
-		a.dialog(title, msg)
 		return msg
 	}
 

@@ -3,8 +3,7 @@ package ui
 import (
 	"strings"
 
-	"github.com/egoist/mygo"
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/app"
 	"pxeserv/internal/locales"
@@ -40,31 +39,36 @@ func (u *UI) filteredLogText(troubles []string) string {
 	return logText(u.logs)
 }
 
-func (u *UI) logView(c *ui.Context) {
-	section(c, locales.SectionLogs(), func() {
+func (u *UI) logView() {
+	section(locales.SectionLogs(), func() {
 		troubles := troubleLines(u.logs)
-		ui.Segmented(c, &u.filter, locales.FilterAllCount(len(u.logs)), locales.FilterErrorsCount(len(troubles)))
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, locales.CopyLog()).OnClick(func() {
-				mygo.Clipboard.WriteText(u.filteredLogText(troubles))
+		ui.Choice(&u.filter, []int{0, 1}, func(i int) string {
+			if i == 0 {
+				return locales.FilterAllCount(len(u.logs))
+			}
+			return locales.FilterErrorsCount(len(troubles))
+		})
+		ui.Row().Gap(8).Children(func() {
+			if ui.Button(locales.CopyLog()).Clicked() {
+				u.app.CopyText(u.filteredLogText(troubles))
 				u.setMsg(msgSuccess, locales.LogCopied())
-			})
-			ui.Button(c, locales.ClearLog()).OnClick(func() {
+			}
+			if ui.Button(locales.ClearLog()).Clicked() {
 				u.async(func() result {
 					u.app.ClearLogs()
 					return ok(locales.LogCleared(), nil)
 				})
-			})
-			ui.Button(c, locales.ExportLog()).OnClick(func() {
+			}
+			if ui.Button(locales.ExportLog()).Clicked() {
 				u.async(func() result {
 					if msg := u.app.SaveLogFile(); msg != "" {
 						return failed(msg)
 					}
 					return ok(locales.LogExported(), nil)
 				})
-			})
+			}
 		})
-		text := u.filteredLogText(troubles)
-		ui.TextArea(c, &text).Height(440)
+		u.logsText = u.filteredLogText(troubles)
+		ui.TextArea(&u.logsText, locales.SectionLogs(), "").Height(440).ReadOnly(true)
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -52,6 +53,12 @@ func (c *Config) saveLocked(path string) (bool, error) {
 	b = append(b, '\n')
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, b) {
 		return false, nil
+	}
+	// 回落到用户配置目录时目录可能还不存在：写盘前先建出来。
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return false, err
+		}
 	}
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		return false, err

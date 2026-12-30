@@ -42,7 +42,7 @@
   - `setcap` 对已在运行的进程不生效，改完必须重启程序；`CapEff` 显示的是 effective 位，systemd 用 `AmbientCapabilities` 才能让这一位保留下来。
 - **解法**：任选一种——
   - 点主页黄条右侧的「一键授权」：界面走 `pkexec`（polkit，桌面弹认证框）执行 `setcap`，能力打在当前可执行文件上。密码输完即可，但当前进程的 `CapEff` 不会变——要下一次 `exec` 才生效，所以黄条换成绿条并在右侧给出「立即重启」（先存配置，再 `syscall.Exec` 自己，同一 PID）。授权后会用 `getcap` 复核文件：容器 / overlayfs / 网络文件系统上 `setcap` 可能“成功”却没写进 xattr，这时会直接报「文件上没有该能力」，而不是让你重启完再撞一次 `bind: permission denied`。文件已经带能力时按钮不再弹认证框，点了直接成功。无桌面（SSH / 无 polkit agent）时 `pkexec` 不可用，弹框会直接说清楚，回退到下一种手工方式。
-  - `sudo setcap 'cap_net_bind_service=+ep' /opt/pxeserver/pxeserver`（或你解压/编译出来的路径），之后普通用户可直接运行。用 `.deb` / `.rpm` / PKGBUILD 装的包在**安装与升级**时都已由包脚本自动授权（deb 的 `postinst`、rpm 的 `%post`、PKGBUILD 的 `post_install`/`post_upgrade`，由 `Scripts/patch-packages.sh` 注入），不用再手动跑 `setcap`。
+  - `sudo setcap 'cap_net_bind_service=+ep' <程序路径>`，之后普通用户可直接运行。路径看安装方式：deb / rpm 是 `/usr/bin/pxeserver`，PKGBUILD 是 `/opt/pxeserver-bin/pxeserver`，装到 `~/.local` 是 `~/.local/bin/pxeserver`，构建产物是 `build/linux-<arch>/pxeserver`。用 `.deb` / `.rpm` / PKGBUILD 装的包在**安装与升级**时都已由包脚本自动授权（deb 的 `postinst`、rpm 的 `%post`、PKGBUILD 的 `post_install`/`post_upgrade`，由 `Scripts/patch-packages.sh` 注入），不用再手动跑 `setcap`。
   - `sudo ./pxeserver` / `sudo ./pxed`（注意 `config.json` 与 `PXE-server.log` 会落在当前目录，且归 root 所有）。
   - 用 systemd 服务并加 `AmbientCapabilities=CAP_NET_BIND_SERVICE`。
 - **附带**：Linux 的防火墙按端口而不是按程序，界面不提供「放行程序」；开着 firewalld 的发行版（Fedora / RHEL / openSUSE）要自己开：`sudo firewall-cmd --add-service=dhcp --add-port=69/udp --add-port=80/tcp`（HTTP 端口按你配的改）。ufw 同理：`sudo ufw allow 67/udp` 等。
@@ -53,12 +53,15 @@
 - **原因**：`config.json` 里的 `server_ip` 已不属于本机任何一块网卡——网卡 IP 被路由器重分、网卡被禁用/拔出、配置文件从别的机器拷来，或手工改过。服务端**不会**退回监听 `0.0.0.0:67`：那样虽然能绑上，但应答里的 Option 54 / Option 66 仍是这个地址，客户端会一直卡在 `Configuring`，比直接报错更难查。
 - **解法**：回主页在「网卡」下拉里重新选择本机网卡（会同步 `server_ip` 与广播地址），保存后重启服务；或直接编辑 `config.json` 的 `server_ip`。
 
-## 8. Linux 点「选择目录」没反应，程序随后退出
+## 8. Linux 点「选择目录」没有反应
 
-- **现象**：KDE 等桌面点「选择目录」后目录选择器始终不出现，过一会儿窗口消失；`journalctl --user` 里能看到
-  `Gtk:ERROR:../gtk/gtk/gtkfilechoosernativeportal.c:532:gtk_file_chooser_native_portal_hide: assertion failed: (data != NULL)` 与 `Bail out!`。
-- **原因**：可执行文件带 `cap_net_bind_service`（「一键授权」或 `setcap` 打上去的），而 `GTK_USE_PORTAL=1` 会让选择器改走桌面门户。`xdg-desktop-portal` 拒绝为带能力的进程服务——日志里是 `Portal operation not allowed: Unable to open /proc/<pid>/root`——门户选择器根本建不出来，GTK 在收尾时又断言失败，进程直接 `SIGABRT`。
-- **解法**：不要设 `GTK_USE_PORTAL=1`（程序自己也不再设置它）。`XDG_CURRENT_DESKTOP` 认得出的桌面会用原生选择器：KDE / LXQt / DDE 用 `kdialog`，GNOME / XFCE / Cinnamon 等 GTK 桌面用 `zenity`；两者都没装（或桌面不认识）时用 GTK 内建对话框，功能一样、只是外观不跟随桌面。如果环境里已经设了 `GTK_USE_PORTAL`，`env -u GTK_USE_PORTAL ./pxeserver` 启动即可。带 `cap_net_bind_service` 的文件不要指望门户类对话框。
+- **现象**：点「选择目录」后目录选择器不出现（或在 GTK 外壳下窗口异常退出）；`journalctl --user` 里能看到
+  `Portal operation not allowed: Unable to open /proc/<pid>/root`。
+- **原因**：程序优先用桌面的 `kdialog` / `zenity` 选目录；两者都没有时交给 Viva 的目录选择器，而它在 Linux 上走
+  `xdg-desktop-portal`。带 `cap_net_bind_service` 的可执行文件（「一键授权」或 `setcap` 打上去的）会被门户拒绝服务。
+- **解法**：装一个 `zenity`（GTK 桌面）或 `kdialog`（KDE / Qt），只要它在 PATH 里程序就不会用到门户：
+  `XDG_CURRENT_DESKTOP` 认得出桌面时按桌面挑（KDE / LXQt / DDE → `kdialog`，GNOME / XFCE / Cinnamon 等 → `zenity`），
+  认不出（sway / Hyprland / 精简 WM）时谁装了就用谁。`setcap` 只给程序本身能力，解决不了这一条。
 
 ## 9. 手选的网卡重启后又变回「手动填写」，服务器 IP / 地址池也被改了
 

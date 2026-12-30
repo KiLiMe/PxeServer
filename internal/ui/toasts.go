@@ -1,14 +1,10 @@
 package ui
 
 import (
-	"time"
-
-	ui "github.com/egoist/mygo/ui"
-
-	"pxeserv/internal/locales"
+	"github.com/vivaui/viva/ui"
 )
 
-// toastType 把内部消息级别映射成 Toast 的类型，供浮层挑配色与停留时长。
+// toastType 把内部消息级别映射成提示条类型，供配色表（toastColors）使用。
 func toastType(kind int) string {
 	switch kind {
 	case msgSuccess:
@@ -21,80 +17,41 @@ func toastType(kind int) string {
 	return "info"
 }
 
-// toastTimeout 让错误常驻到用户关掉，其余按 Toast 默认的 4 秒。
-func toastTimeout(kind int) time.Duration {
-	if kind == msgError {
-		return -1
+// toastKind 把内部消息级别映射成 Viva 的 Toast 类型。
+func toastKind(kind int) ui.ToastKind {
+	switch kind {
+	case msgSuccess:
+		return ui.ToastSuccess
+	case msgWarn:
+		return ui.ToastWarning
+	case msgError:
+		return ui.ToastError
 	}
-	return 0
+	return ui.ToastInfo
 }
 
-// toastLimit 与 mygo 的同屏上限一致：更早的直接丢掉，免得连点攒出一长串。
-const toastLimit = 3
-
-// setMsg 排进下一帧的 Toast：错误固定 ID，新的顶掉旧的；同文提示只留一条。
+// setMsg 记下一条操作结果：错误留在页头的提示条上，直到用户关掉或下一条错误顶替；
+// 其它消息交给 Toast，到点自己消失。
 func (u *UI) setMsg(kind int, text string) {
 	if text == "" {
 		return
 	}
-	id := text
 	if kind == msgError {
-		id = "error"
+		u.errText = text
+		return
 	}
-	t := ui.Toast{ID: id, Title: text, Type: toastType(kind), Timeout: toastTimeout(kind)}
-	for i := range u.pending {
-		if u.pending[i].ID == id {
-			u.pending[i] = t
-			return
-		}
-	}
-	if len(u.pending) == toastLimit {
-		u.pending = u.pending[1:]
-	}
-	u.pending = append(u.pending, t)
+	u.toaster.Show(text, "", toastKind(kind))
 }
 
-// flushToasts 把排队的消息交给 mygo：只在本帧构建时调用，帧外 AddToast 会被丢弃。
-func (u *UI) flushToasts(c *ui.Context) {
-	for _, t := range u.pending {
-		c.AddToast(t)
-	}
-	u.pending = nil
-}
-
-// toastViewport 接管 mygo 的默认 Toast 外观：右下角浮层，按级别配色，
-// 每条带关闭按钮；不占布局，所以出现和消失都不会推动选项卡与内容。
-func (u *UI) toastViewport(c *ui.Context) {
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(16).AlignItems(ui.End).Gap(8)
-		for _, t := range toasts {
-			bg, border := toastColors(t.Type)
-			toast := ui.ToastBase(c, t)
-			toast.Root.Row().Gap(10).Padding(10, 12).Radius(8).Background(bg).Border(1, border).MaxWidth(420)
-			toast.Root.Children(func() {
-				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, t.Title).Wrap()
-					if t.Description != "" {
-						ui.Text(c, t.Description).FontSize(12).Wrap()
-					}
-				})
-				toast.CloseButton().Label(locales.CloseToast()).Children(func() {
-					ui.Text(c, "×").FontSize(16)
-				})
-			})
-		}
-	})
-}
-
-// toastColors 按 Toast 的类型返回底色与边框色，内联提示条与浮层共用。
+// toastColors 按类型返回底色与边框色：页头的错误提示条与 Toast 共用一张表。
 func toastColors(kind string) (bg, border ui.Color) {
 	switch kind {
 	case "success":
-		return ui.Hex("#f0f9f4"), ui.Hex("#badbcc")
+		return ui.RGB(0xf0, 0xf9, 0xf4), ui.RGB(0xba, 0xdb, 0xcc)
 	case "warning":
-		return ui.Hex("#fff8e6"), ui.Hex("#ffe58f")
+		return ui.RGB(0xff, 0xf8, 0xe6), ui.RGB(0xff, 0xe5, 0x8f)
 	case "error":
-		return ui.Hex("#fdf2f2"), ui.Hex("#f5c2c7")
+		return ui.RGB(0xfd, 0xf2, 0xf2), ui.RGB(0xf5, 0xc2, 0xc7)
 	}
-	return ui.Hex("#f0f6fc"), ui.Hex("#cfe2ff")
+	return ui.RGB(0xf0, 0xf6, 0xfc), ui.RGB(0xcf, 0xe2, 0xff)
 }

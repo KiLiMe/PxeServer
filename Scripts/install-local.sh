@@ -4,7 +4,7 @@
 #   - PxeServer 要绑 67 / 69 / 80，装完给二进制加 CAP_NET_BIND_SERVICE：拷贝换了 inode，
 #     能力每次都会丢，所以每次都重做（已有就跳过）。失败不致命，界面「一键授权」还能兜底。
 #   - 没有 data/ 目录：设置与日志就是 config.json / PXE-server.log，本来就落在 exe 同目录。
-#     升级只按清单换那几个文件，这两个因此原样保留。
+#     升级只换二进制与图标，这两个（以及 boot/menu.ipxe）因此原样保留。
 # 用法：Scripts/install-local.sh [产物目录]（默认 build/linux-<arch>）
 set -euo pipefail
 
@@ -26,49 +26,32 @@ fi
 src=$(cd -- "$src" 2>/dev/null && pwd) || die "产物目录不存在：$src"
 [[ -x $src/$app ]] || die "$src 里没有可执行文件 $app（先跑 ./Scripts/build.sh）"
 
-# 用 mygo 写在产物旁边的清单，而不是在这里再抄一份文件列表：包管理器装的是同一批文件。
-manifest=$src/.mygo-files
-[[ -f $manifest ]] || die "找不到 $manifest：安装清单由 mygo 写在产物旁边"
-
 app_dir=$HOME/.local/opt/$app
 menu_dir=${XDG_DATA_HOME:-$HOME/.local/share}/applications
 mkdir -p -- "$app_dir" "$menu_dir"
 
-installed=()
-while IFS= read -r entry; do
-    case $entry in
-    # 空行、wt-go 的 data/（这里没有）、菜单项（要改成绝对路径，下面单独处理）。
-    '' | data | "${app}.desktop") continue ;;
-    esac
-    [[ -e $src/$entry ]] || continue
-    # 先写 .new 再改名：正在跑的实例占着旧 inode，原地写会 ETXTBSY，换名字永远可以。
-    cp -f -- "$src/$entry" "$app_dir/$entry.new"
-    mv -f -- "$app_dir/$entry.new" "$app_dir/$entry"
-    installed+=("$app_dir/$entry")
-done <"$manifest"
+# 先写 .new 再改名：正在跑的实例占着旧 inode，原地写会 ETXTBSY，换名字永远可以。
+install_file() {
+    cp -f -- "$1" "$2.new"
+    mv -f -- "$2.new" "$2"
+}
+
+install_file "$src/$app" "$app_dir/$app"
+icon_src="$here/build/appicon.png"
+[[ -f $icon_src ]] || die "找不到图标：$icon_src"
+install_file "$icon_src" "$app_dir/$app.png"
+installed=("$app_dir/$app" "$app_dir/$app.png")
 
 # 命令行版是可选的：build.sh 不出它（go build -o build/linux-<arch>/pxed ./cmd/pxed 自建），
 # 放在产物目录里就一起装——它与界面版共用同一份 config.json，只是不能同时运行。
 extra=()
 if [[ -f $src/pxed ]]; then
-    cp -f -- "$src/pxed" "$app_dir/pxed.new"
-    mv -f -- "$app_dir/pxed.new" "$app_dir/pxed"
+    install_file "$src/pxed" "$app_dir/pxed"
     extra+=("$app_dir/pxed")
     installed+=("$app_dir/pxed")
 fi
 
-# mygo 写的菜单项按名字找二进制（只在这个目录里成立）；装好的那份写绝对路径。
-sed -e "s|^Exec=.*|Exec=\"$app_dir/$app\"|" \
-    -e "s|^Icon=.*|Icon=$app_dir/${app}.png|" \
-    -- "$src/${app}.desktop" >"$app_dir/${app}.desktop"
-# 钉住工作目录：启动器给的 cwd 不可控（通常是 $HOME），而 config.json 的 tftp_root
-# 默认是相对路径 ./boot——不钉住就会在 $HOME 下新建一个空 boot/ 并静默用上，
-# 客户端要菜单时拿到 404。
-printf 'Path=%s\n' "$app_dir" >>"$app_dir/${app}.desktop"
-installed+=("$app_dir/${app}.desktop")
-cp -f -- "$app_dir/${app}.desktop" "$menu_dir/${app}.desktop"
-
-# 默认启动菜单：config.json 的 tftp_root 是 ./boot，钉住 cwd 之后就是 $app_dir/boot。
+# 默认启动菜单：config.json 的 tftp_root 是 ./boot，钉住 cwd（Path=）之后就是 $app_dir/boot。
 # 只在缺失时补，升级不覆盖用户改过的菜单。
 if [[ -f $here/boot/menu.ipxe && ! -f $app_dir/boot/menu.ipxe ]]; then
     mkdir -p -- "$app_dir/boot"
@@ -76,9 +59,41 @@ if [[ -f $here/boot/menu.ipxe && ! -f $app_dir/boot/menu.ipxe ]]; then
     printf '  默认菜单：%s\n' "$app_dir/boot/menu.ipxe"
 fi
 
+# 菜单项：名称、描述与译文都来自 viva.toml（tools/desktopfile 读 Viva 的 manifest 包），
+# 这里只给安装后的绝对路径、窗口类与工作目录。
+app_id=$(awk '
+    /^\[/ { inapp = ($0 == "[app]") ; next }
+    inapp && /^[[:space:]]*id[[:space:]]*=/ {
+        line = $0
+        sub(/^[^"]*"/, "", line)
+        sub(/".*$/, "", line)
+        print line
+        exit
+    }
+' "$here/viva.toml")
+[[ -n $app_id ]] || die 'viva.toml 的 [app] 里找不到 id'
+desktop_name="$app_id.desktop"
+desktop_new="$menu_dir/.$desktop_name.new"
+go run ./tools/desktopfile \
+    -C "$here" \
+    -program "$app_dir/$app" \
+    -icon "$app_dir/$app.png" \
+    -wmclass "$app_id" \
+    -path "$app_dir" >"$desktop_new"
+chmod 644 "$desktop_new"
+mv -f -- "$desktop_new" "$menu_dir/$desktop_name"
+# 旧名字（按可执行文件名起的）清掉，免得菜单里重复。
+rm -f -- "$app_dir/$app.desktop" "$menu_dir/$app.desktop"
+installed+=("$menu_dir/$desktop_name")
+
 # 菜单缓存不会自己发现新条目，不刷新的话要等下次登录。
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$menu_dir" >/dev/null 2>&1 || true
+fi
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+    kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 fi
 
 # setcap 需要 root：桌面会话里走 pkexec（弹系统认证框），没有桌面就只打印命令。
@@ -102,7 +117,7 @@ printf '已安装：%s\n' "$app_dir"
 for file in ${installed[@]+"${installed[@]}"}; do
     printf '  %s\n' "${file#"$app_dir"/}"
 done
-printf '  菜单项：%s\n' "$menu_dir/${app}.desktop"
+printf '  菜单项：%s\n' "$menu_dir/$desktop_name"
 # 普通用户绑 67 / 69 / 80 要这个能力：没授上就说明怎么补，而不是让安装失败。
 if ((${#denied[@]})); then
     printf '\n提示：没能自动授权绑定特权端口（67 / 69 / 80）。手动补一次即可，也可用界面顶部的「一键授权」：\n'

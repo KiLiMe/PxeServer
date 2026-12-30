@@ -33,7 +33,9 @@ jobs:
           if ($tag -notmatch $semver) {
             throw "标签应为 vX.Y.Z（可带 -alpha/-beta/-rc 或 +构建信息，例如 v0.1.0、v0.2.0-rc.1），实际：$tag"
           }
-          # 版本号（去掉 v）注入两个平台：mygo 写进包元数据/文件属性，pxed 用 -X main.Version。
+          # 版本号（去掉 v）注入两个平台：构建脚本临时写进 viva.toml 与 internal/app/app.go
+          # （viva 用它写包元数据与 Windows 资源，界面与「关于」读 app.go 的 version），
+          # pxed 用 -X main.Version。
           "version=$($tag.Substring(1))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $pre = if ($tag.Contains('-')) { 'true' } else { 'false' }
           "prerelease=$pre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -106,8 +108,9 @@ jobs:
           & $exe -selftest
           if ($LASTEXITCODE -ne 0) { throw 'pxed -selftest 失败' }
 
-      # 两个平台各打各的包：Windows 出一个含界面 + 命令行的 zip，Linux 直接发 mygo 的
-      # deb / rpm / tar.gz / PKGBUILD，再把命令行版单独打一个 tar.gz（mygo 的包只含界面程序）。
+      # 两个平台各打各的包：Windows 出一个含界面 + 命令行的 zip，Linux 直接发 viva 的
+      # deb / rpm / tar.gz / PKGBUILD（+.SRCINFO 与 post_install 用的 .install），
+      # 再把命令行版单独打一个 tar.gz（viva 的包只含界面程序）。
       # 校验值统一在 publish 里对全部资产算一遍。
       - name: 打包
         shell: pwsh
@@ -120,9 +123,11 @@ jobs:
             Compress-Archive -Path build/PxeServer.exe, build/pxed.exe, README.md, LICENSE -DestinationPath $zip -Force
           } else {
             $dir = "build/linux-$arch"
-            Copy-Item "$dir/*.deb", "$dir/*.rpm", "$dir/*-linux-$arch.tar.gz", "$dir/PKGBUILD" dist/
-            # PKGBUILD 里的 install= 引用了这个文件（post_install 的来源），必须一起发。
-            Get-ChildItem $dir -Filter '*.install' -ErrorAction SilentlyContinue | Copy-Item -Destination dist/
+            Copy-Item "$dir/*.deb", "$dir/*.rpm", "$dir/*-linux-$arch.tar.gz", "$dir/PKGBUILD" dist/ -Force
+            # PKGBUILD 里的 install= 引用了 .install（post_install 的来源），makepkg 还认包旁的 .SRCINFO：
+            # 两样都一起发。
+            Copy-Item "$dir/.SRCINFO" dist/ -Force
+            Get-ChildItem $dir -Filter '*.install' -ErrorAction SilentlyContinue | Copy-Item -Destination dist/ -Force
             $stage = "build/cli-linux-$arch"
             New-Item -ItemType Directory -Force $stage | Out-Null
             Copy-Item build/pxed, README.md, LICENSE $stage
@@ -185,21 +190,23 @@ jobs:
           | 资产 | 平台 | 说明 |
           | --- | --- | --- |
           | `PxeServer-@TAG@-windows-amd64.zip` | Windows | 界面 `PxeServer.exe` + 命令行 `pxed.exe` |
-          | `pxeserver_<版本>_amd64.deb` | Debian / Ubuntu | 桌面界面，依赖 `libgtk-3-0`、`libwebkit2gtk-4.1-0` |
+          | `pxeserver_<版本>_amd64.deb` | Debian / Ubuntu | 桌面界面，装在 `/usr/bin/pxeserver` |
           | `pxeserver-<版本>-1.x86_64.rpm` | Fedora / RHEL | 同上，依赖写在 rpm 元数据里 |
-          | `PKGBUILD` | Arch | `makepkg -si` 直接装 |
+          | `PKGBUILD` + `.SRCINFO` + `pxeserver.install` | Arch | `makepkg -si` 直接装（装在 `/opt/pxeserver-bin`） |
           | `pxeserver-<版本>-linux-amd64.tar.gz` | Linux | 免安装包，解压后跑 `./install.sh` 装到 `~/.local` |
           | `PxeServer-@TAG@-linux-amd64-cli.tar.gz` | Linux | 命令行 `pxed` + README / LICENSE |
           | `SHA256SUMS.txt` | — | 以上全部资产的校验值 |
 
-          首次运行会在当前目录生成 `config.json`。
+          首次运行会在程序同目录生成 `config.json`（该目录不可写时落到用户配置目录 `~/.config/pxeserver/`）。
 
           **Windows**：入站流量要在「设置 → 放行程序」里按程序路径放行。
 
           **Linux**：67 / 69（HTTP 默认 80）是特权端口，需要 `cap_net_bind_service`。
           deb / rpm / PKGBUILD 装完会自动授予这个能力，直接启动即可；免安装包则在界面点
           黄条上的「一键授权」（pkexec，会弹系统认证框），或手工执行
-          `sudo setcap 'cap_net_bind_service=+ep' /opt/pxeserver/pxeserver`，赋权后重启程序。
+          `sudo setcap 'cap_net_bind_service=+ep' <程序路径>`（deb / rpm 是 `/usr/bin/pxeserver`，
+          PKGBUILD 是 `/opt/pxeserver-bin/pxeserver`，tar.gz 装到 `~/.local/bin/pxeserver`），
+          赋权后重启程序。
           Linux 的防火墙按端口而不是按程序，界面不提供「放行程序」；
           开着 firewalld 的发行版（Fedora / RHEL / openSUSE）要自己开 `dhcp` 服务与 `69/udp`。
 

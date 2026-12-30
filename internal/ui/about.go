@@ -1,11 +1,11 @@
 package ui
 
 import (
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/locales"
 )
 
-func (u *UI) aboutView(c *ui.Context) {
-	section(c, locales.SectionAbout(), func() { ui.Text(c, u.app.About()).Wrap() })
+func (u *UI) aboutView() {
+	section(locales.SectionAbout(), func() { ui.Wrap(u.app.About()) })
 }

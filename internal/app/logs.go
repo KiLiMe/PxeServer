@@ -7,18 +7,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
+	vapp "github.com/vivaui/viva/app"
 
+	"pxeserv/internal/config"
 	"pxeserv/internal/locales"
 	"pxeserv/internal/logbook"
 )
 
+// logFilePath 把日志放在配置文件旁边：exe 同目录可写时就在 exe 旁边，
+// 装在 /usr/bin 这类只读目录时跟着 config.json 落到用户配置目录。
 func logFilePath() string {
-	exe, err := os.Executable()
-	if err != nil {
+	dir := filepath.Dir(config.DefaultPath())
+	if dir == "" || dir == "." {
 		return "PXE-server.log"
 	}
-	return filepath.Join(filepath.Dir(exe), "PXE-server.log")
+	return filepath.Join(dir, "PXE-server.log")
 }
 
 // openLogFile 在 exe 同目录追加写 PXE-server.log，超过 2MB 先轮转成 .old。
@@ -26,6 +29,9 @@ func logFilePath() string {
 // 失败不影响运行（只是没有文件日志）。
 func openLogFile() *os.File {
 	path := logFilePath()
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o755)
+	}
 	if st, err := os.Stat(path); err == nil && st.Size() > 2<<20 {
 		_ = os.Rename(path, path+".old")
 	}
@@ -132,10 +138,13 @@ func (a *App) SaveLogFile() string {
 	if a.ctx == nil {
 		return locales.UiNotReady()
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Parent: a.window, Title: locales.ExportLogTitle(),
-		DefaultPath: "PXE-server-" + time.Now().Format("20060102-1504") + ".log",
-		Filters:     []mygo.FileFilter{{Name: locales.FilterLogFiles(), Extensions: []string{"log"}}, {Name: locales.FilterTextFiles(), Extensions: []string{"txt"}}},
+	path, err := vapp.SaveFile(vapp.SaveFileOptions{
+		Title:         locales.ExportLogTitle(),
+		SuggestedName: "PXE-server-" + time.Now().Format("20060102-1504") + ".log",
+		Filters: []vapp.FileFilter{
+			{Name: locales.FilterLogFiles(), Pattern: "*.log"},
+			{Name: locales.FilterTextFiles(), Pattern: "*.txt"},
+		},
 	})
 	if err != nil {
 		return locales.ExportFailed(err.Error())

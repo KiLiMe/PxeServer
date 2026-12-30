@@ -4,7 +4,8 @@
 package ui
 
 import (
-	"github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
+
 	"pxeserv/internal/app"
 	"pxeserv/internal/locales"
 )
@@ -18,12 +19,15 @@ type hintAction struct {
 // hintBox 是页面里的内联提示条（不是浮动通知），配色与 Toast 共用一张表。
 // 右侧可带补救按钮，最多两个，多了挤不下；不需要按钮时就不传。
 // 文案要短：长解释留给弹框与文档，提示条只留一句结论。
-func hintBox(c *ui.Context, text string, kind int, actions ...hintAction) {
+func hintBox(text string, kind int, actions ...hintAction) {
 	bg, border := toastColors(toastType(kind))
-	ui.Row(c).FillWidth().Padding(8).Radius(6).Gap(10).AlignItems(ui.Center).Background(bg).Border(1, border).Children(func() {
-		ui.Text(c, text).Wrap().Grow(1)
+	ui.Row().FillWidth().Pad(8).Radius(6).Gap(10).Items(ui.Center).Background(bg).Border(1, border).Children(func() {
+		ui.Wrap(text).Grow(1)
 		for _, a := range actions {
-			ui.Button(c, a.label).OnClick(a.on)
+			act := a
+			if ui.Button(act.label).Clicked() {
+				act.on()
+			}
 		}
 	})
 }
@@ -35,21 +39,29 @@ func statusText(s app.Status) string {
 	return locales.StatusStopped()
 }
 
-func section(c *ui.Context, title string, fn func()) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() { ui.Text(c, title).FontSize(15).Bold(); fn() })
+func section(title string, body func()) {
+	t := ui.PageTheme()
+	ui.Column().FillWidth().Pad(14).Gap(10).Radius(8).Background(t.Card).Border(1, t.Border).Children(func() {
+		ui.Text(title).FontSize(15).Bold()
+		body()
+	})
 }
 
-func field(c *ui.Context, label string, v *string) {
-	ui.Column(c).Gap(4).Children(func() { ui.Text(c, label).FontSize(12); ui.TextInput(c, v).Height(32) })
+// formField 在表单行里放一列「标签 + 输入框」，列与列等分宽度。
+func formField(label string, v *string) {
+	ui.Column().Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+		ui.Text(label).FontSize(12)
+		ui.TextField(v, label, "").Height(32)
+	})
 }
 
-func row(c *ui.Context, fs ...func()) {
-	ui.Row(c).Gap(10).Children(func() {
+// formRow 把若干 formField 并排在一行。
+func formRow(fs ...func()) {
+	ui.Row().Gap(10).Children(func() {
 		for _, f := range fs {
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(f)
+			f()
 		}
 	})
 }
 
-func sf(c *ui.Context, l string, p *string) func() { return func() { field(c, l, p) } }
+func sf(label string, v *string) func() { return func() { formField(label, v) } }

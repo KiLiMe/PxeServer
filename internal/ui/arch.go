@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/locales"
 )
@@ -31,21 +31,37 @@ func (u *UI) addArchMapping() {
 	u.archValue = ""
 }
 
-func (u *UI) archView(c *ui.Context) {
-	section(c, locales.SectionArch(), func() {
+func (u *UI) archView() {
+	section(locales.SectionArch(), func() {
 		keys := make([]string, 0, len(u.cfg.BootFileByArch))
 		for k := range u.cfg.BootFileByArch {
 			keys = append(keys, k)
 		}
 		sort.Slice(keys, func(i, j int) bool { a, _ := strconv.Atoi(keys[i]); b, _ := strconv.Atoi(keys[j]); return a < b })
 		for _, k := range keys {
-			v := u.cfg.BootFileByArch[k]
-			row(c, func() { ui.Text(c, k+" · "+archName(k)).Height(32) }, func() { ui.TextInput(c, &v).Height(32).OnChange(func() { u.cfg.BootFileByArch[k] = v }) }, func() { ui.Button(c, locales.Remove()).OnClick(func() { delete(u.cfg.BootFileByArch, k) }) })
+			key := k
+			v := u.cfg.BootFileByArch[key]
+			ui.Key(key)
+			ui.Row().Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(key + " · " + archName(key)).Grow(1).Basis(0).MinWidth(0)
+				ui.Column().Grow(1).Basis(0).MinWidth(0).Children(func() {
+					if ui.TextField(&v, locales.BootFileLabel(), "").Height(32).Changed() {
+						u.cfg.BootFileByArch[key] = v
+					}
+				})
+				if ui.Button(locales.Remove()).Clicked() {
+					ui.After(func() { delete(u.cfg.BootFileByArch, key) })
+				}
+			})
 		}
-		row(c, sf(c, locales.CustomArch(), &u.archKey), sf(c, locales.BootFileLabel(), &u.archValue))
-		ui.Button(c, locales.AddMapping()).OnClick(u.addArchMapping)
-		ui.Text(c, locales.ArchFallback(u.cfg.BootFile))
-		ui.Button(c, locales.SaveArch()).OnClick(func() { u.saveAndStart(false) })
+		formRow(sf(locales.CustomArch(), &u.archKey), sf(locales.BootFileLabel(), &u.archValue))
+		if ui.Button(locales.AddMapping()).Clicked() {
+			u.addArchMapping()
+		}
+		ui.Text(locales.ArchFallback(u.cfg.BootFile))
+		if ui.Button(locales.SaveArch()).Clicked() {
+			u.saveAndStart(false)
+		}
 	})
 }
 

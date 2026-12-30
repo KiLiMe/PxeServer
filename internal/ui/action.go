@@ -37,17 +37,18 @@ func done(apply func()) result { return ok(locales.Done(), apply) }
 
 func silent(apply func()) result { return result{silent: true, apply: apply} }
 
+// async 在后台跑一次操作，结果回到窗口线程再写进界面：文件读写与启停服务都不能占住界面线程。
 func (u *UI) async(fn func() result) {
 	if u.busy {
 		return
 	}
 	u.busy = true
+	u.redraw()
 	u.tasks.Add(1)
-	u.Win.Invalidate()
 	go func() {
 		defer u.tasks.Done()
 		res := fn()
-		u.Win.Update(func() {
+		u.post(func() {
 			u.busy = false
 			if !res.silent {
 				u.setMsg(res.kind, res.text)
@@ -55,7 +56,6 @@ func (u *UI) async(fn func() result) {
 			if res.apply != nil {
 				res.apply()
 			}
-			u.Win.Invalidate()
 		})
 	}()
 }

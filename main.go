@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"flag"
 	"fmt"
+	"image/png"
 	"os"
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
-	mygoUI "github.com/egoist/mygo/ui"
+	vapp "github.com/vivaui/viva/app"
+	vui "github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/desktop"
 
 	"pxeserv/internal/app"
 	"pxeserv/internal/firewall"
@@ -22,8 +25,29 @@ import (
 //go:embed build/appicon.png
 var appIcon []byte
 
+// decodeIcon 把嵌入的图标 PNG 解成窗口图标要的 RGBA 像素。
+func decodeIcon(data []byte) (vapp.WindowIcon, error) {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return vapp.WindowIcon{}, err
+	}
+	b := img.Bounds()
+	if b.Dx() != b.Dy() {
+		return vapp.WindowIcon{}, fmt.Errorf("窗口图标必须是正方形，实际 %dx%d", b.Dx(), b.Dy())
+	}
+	rgba := make([]byte, b.Dx()*b.Dy()*4)
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			r, g, bl, a := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			i := (y*b.Dx() + x) * 4
+			rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = byte(r>>8), byte(g>>8), byte(bl>>8), byte(a>>8)
+		}
+	}
+	return vapp.WindowIcon{Size: b.Dx(), RGBA: rgba}, nil
+}
+
 func main() {
-	// 提权分支（-firewall-apply/-firewall-remove）要在 mygo 初始化之前处理并直接退出。
+	// 提权分支（-firewall-apply/-firewall-remove）要在界面初始化之前处理并直接退出。
 	if firewall.HandleCLI() {
 		return
 	}
@@ -42,34 +66,43 @@ func main() {
 			return
 		}
 	}
-	capture := flag.String("capture", "", "把窗口截图写到指定 PNG 后退出")
 	debugPort := flag.Int("debug-port", 0, "本机调试接口端口（仅 127.0.0.1；0 或不传表示不开）")
 	flag.Parse()
 	a := app.NewApp()
 	a.SetDebugPort(*debugPort)
 	done := make(chan struct{})
 	var startup sync.WaitGroup
-	var screen *ui.UI
-	mygo.App.WhenReady(func() {
-		u := ui.New(a)
-		screen = u
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: locales.AppTitle(), Width: 1000, Height: 800,
-			MinWidth: 760, MinHeight: 600, StateKey: "pxeserver",
-			Content: mygoUI.View(u.View),
-		})
-		a.AttachWindow(win)
-		u.Win = win
-		if err := win.SetIcon(appIcon); err != nil {
-			a.Logf("窗口图标：%v", err)
+	u := ui.New(a)
+	err = vapp.RunApplication(func(application *vapp.Application) error {
+		u.UseDelivery(application.Delivery())
+		cfg := vapp.Config{
+			Title:       locales.AppTitle(),
+			Class:       "com.kilime.pxeserver",
+			Width:       1000,
+			Height:      800,
+			MinWidth:    760,
+			MinHeight:   600,
+			Invalidator: u.Invalidator(),
+			OnClosed: func() {
+				close(done)
+				application.Quit()
+			},
 		}
-		win.OnClosed(func() { close(done) })
+		if icon, iconErr := decodeIcon(appIcon); iconErr != nil {
+			a.Logf("窗口图标：%v", iconErr)
+		} else {
+			cfg.Icon = icon
+		}
+		theme := ui.Theme()
+		if _, err := desktop.OpenWindow(application, cfg, vui.PageConfig{View: u.Page, Theme: &theme}); err != nil {
+			return err
+		}
 		// 读配置、起服务可能卡在磁盘或端口上，别占界面线程。
 		startup.Add(1)
 		go func() {
+			defer startup.Done()
 			a.Startup(context.Background())
-			startup.Done()
-			win.Update(func() { u.Load(); u.Refresh() })
+			u.Post(func() { u.Load(); u.Refresh() })
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			for {
@@ -77,36 +110,16 @@ func main() {
 				case <-done:
 					return
 				case <-ticker.C:
-					win.Update(func() { u.Refresh() })
+					u.Post(u.Refresh)
 				}
 			}
 		}()
-		if *capture != "" {
-			go func() {
-				timer := time.NewTimer(2 * time.Second)
-				defer timer.Stop()
-				select {
-				case <-done:
-					return
-				case <-timer.C:
-				}
-				data, err := win.CapturePage()
-				if err == nil {
-					err = os.WriteFile(*capture, data, 0o644)
-				}
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "截图失败：", err)
-				}
-				win.Close()
-			}()
-		}
+		return nil
 	})
-	if err := mygo.App.Run(); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
 	startup.Wait()
-	if screen != nil {
-		screen.Wait()
-	}
+	u.Wait()
 	a.Shutdown(context.Background())
 }

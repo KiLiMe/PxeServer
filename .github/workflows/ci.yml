@@ -1,6 +1,6 @@
 name: ci
 
-# 分支 push / PR 跑轻量的 check：格式、vet、文案生成物、竞态测试（Linux 上最快）。
+# 分支 push / PR 跑轻量的 check：格式、vet、Viva 页面检查、文案生成物、竞态测试（Linux 上最快）。
 # 标签触发的双平台构建、打包与发布全在 release.yml，这里不重复。
 on:
   push:
@@ -41,24 +41,29 @@ jobs:
 
       - name: go vet
         shell: bash
-        run: go vet ./internal/...
+        run: go vet ./...
+
+      # Viva 的页面检查：找那些能编译但写错了的东西（没 Key 的行、页面里改状态等）。
+      - name: viva vet
+        shell: bash
+        run: go tool viva vet ./...
 
       # build.sh 是 Linux 主构建入口，install-local.sh 是它 -i 的安装端：语法错了要当场拦下来。
       - name: 构建脚本语法
         shell: bash
         run: |
-          bash -n Scripts/build.sh Scripts/install-local.sh
+          bash -n Scripts/build.sh Scripts/install-local.sh Scripts/patch-packages.sh
           if command -v shellcheck >/dev/null; then
-            shellcheck -S warning Scripts/build.sh Scripts/install-local.sh || true
+            shellcheck -S warning Scripts/build.sh Scripts/install-local.sh Scripts/patch-packages.sh || true
           fi
 
-      # 界面文案的访问器是生成物：catalog 改了没跑 generate 就会不一致。
+      # 界面文案的访问器是生成物：catalog 改了没跑生成器就会不一致。
       - name: 界面文案一致性
         shell: bash
         run: |
-          go tool mygo generate
+          go run ./tools/localegen
           if ! git diff --exit-code -- internal/locales/catalog_gen.go; then
-            echo "::error::catalog_gen.go 与 internal/locales/*.json 不一致，请本地跑 go tool mygo generate 并提交"
+            echo "::error::catalog_gen.go 与 internal/locales/*.json 不一致，请本地跑 go run ./tools/localegen 并提交"
             exit 1
           fi
 

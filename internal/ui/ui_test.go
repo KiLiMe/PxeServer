@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	vapp "github.com/vivaui/viva/app"
+	vui "github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/desktop"
 
 	"pxeserv/internal/app"
 	"pxeserv/internal/config"
@@ -12,6 +14,34 @@ import (
 	"pxeserv/internal/logbook"
 	"pxeserv/internal/netif"
 )
+
+// render 用无窗口驱动按真实页面渲染一次界面，返回可以读文本的帧。
+func render(t *testing.T, u *UI) *vapp.Driver {
+	t.Helper()
+	theme := Theme()
+	page := vui.NewPage(vui.PageConfig{View: u.Page, Theme: &theme})
+	driver, err := vapp.NewDriver(desktop.Configure(page, vapp.Config{Width: 1000, Height: 800}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+	return driver
+}
+
+// paintedText 把一帧画出的所有文本连起来：换行的长句拆成多段 Text，拼回去才查得到整句。
+func paintedText(s vapp.Snapshot) string {
+	var b strings.Builder
+	for _, text := range s.Texts {
+		b.WriteString(text.Value)
+	}
+	return b.String()
+}
+
+// hasText 看一帧里有没有这段文字：忽略空白，换行拆段与否都能匹配。
+func hasText(s vapp.Snapshot, want string) bool {
+	squash := func(in string) string { return strings.Join(strings.Fields(in), "") }
+	return strings.Contains(squash(paintedText(s)), squash(want))
+}
 
 func TestNativeInterfaceDraft(t *testing.T) {
 	cfg := config.Default()
@@ -42,6 +72,7 @@ func TestNativeInterfaceDraft(t *testing.T) {
 		t.Fatal("invalid interface changed config")
 	}
 }
+
 func TestNativeDirtyNumericInput(t *testing.T) {
 	u := New(app.NewInMemory(config.Default()))
 	u.Load()
@@ -53,6 +84,7 @@ func TestNativeDirtyNumericInput(t *testing.T) {
 		t.Fatal("numeric change not detected")
 	}
 }
+
 func TestNativeRefreshPreservesDraftSelection(t *testing.T) {
 	cfg := config.Default()
 	cfg.ServerIP = "192.168.5.1"
@@ -94,6 +126,7 @@ func TestNativeMenuPathBinding(t *testing.T) {
 		t.Fatal("changed menu path still considered loaded")
 	}
 }
+
 func TestTroubleLines(t *testing.T) {
 	lines := []app.LogLine{
 		{Level: logbook.Info, Text: "12:00:00 I 服务已启动"},
@@ -108,13 +141,14 @@ func TestTroubleLines(t *testing.T) {
 		t.Fatalf("logText 应保留全部三行：%q", text)
 	}
 }
+
 func TestNativeBusyKeepsPage(t *testing.T) {
 	u := New(app.NewInMemory(config.Default()))
 	u.Load()
 	u.busy = true
-	tt := ui.NewTester(u.View, 1000, 800)
-	for _, label := range []string{"服务", "网络", "服务器 IP"} {
-		if _, ok := tt.Find(label); !ok {
+	snap := render(t, u).Snapshot()
+	for _, label := range []string{locales.SectionServices(), locales.SectionNetwork(), locales.ServerIP()} {
+		if !hasText(snap, label) {
 			t.Fatalf("busy view removed %s", label)
 		}
 	}
@@ -174,8 +208,7 @@ func TestMenuDirtyAndViewHint(t *testing.T) {
 	if !u.menuDirty() {
 		t.Fatal("修改后的菜单应标为脏")
 	}
-	tt := ui.NewTester(u.View, 1000, 800)
-	if _, ok := tt.Find(locales.MenuUnsaved()); !ok {
+	if !hasText(render(t, u).Snapshot(), locales.MenuUnsaved()) {
 		t.Fatal("菜单未保存时应展示提示")
 	}
 }
@@ -188,24 +221,27 @@ func TestAddArchMappingValidation(t *testing.T) {
 	u.archKey = "abc"
 	u.archValue = "ipxe.efi"
 	u.addArchMapping()
-	if lastToastType(u) != "error" {
-		t.Fatalf("非数字架构号应校验失败: pending=%v", u.pending)
+	if u.errText == "" {
+		t.Fatalf("非数字架构号应校验失败")
 	}
 
+	u.errText = ""
 	u.archKey = "-1"
 	u.archValue = "ipxe.efi"
 	u.addArchMapping()
-	if lastToastType(u) != "error" {
+	if u.errText == "" {
 		t.Fatalf("负数架构号应校验失败")
 	}
 
+	u.errText = ""
 	u.archKey = "7"
 	u.archValue = "   "
 	u.addArchMapping()
-	if lastToastType(u) != "error" {
+	if u.errText == "" {
 		t.Fatalf("空文件名应校验失败")
 	}
 
+	u.errText = ""
 	u.archKey = " 10 "
 	u.archValue = " arm64.efi "
 	u.addArchMapping()
@@ -239,13 +275,11 @@ func TestHomeAndSettingsTabs(t *testing.T) {
 	u := New(app.NewInMemory(config.Default()))
 	u.Load()
 	u.firewallQueried = true // 设置页会自动查一次防火墙，测试里没有窗口，先跳过
-	home := ui.NewTester(u.View, 1000, 800)
-	if _, ok := home.Find(locales.LanguageSystem()); ok {
+	if hasText(render(t, u).Snapshot(), locales.LanguageSystem()) {
 		t.Fatal("主页不应再展示界面语言选项")
 	}
 	u.tab = tabSettings
-	settings := ui.NewTester(u.View, 1000, 800)
-	if _, ok := settings.Find(locales.LanguageSystem()); !ok {
+	if !hasText(render(t, u).Snapshot(), locales.LanguageSystem()) {
 		t.Fatal("设置页应展示界面语言选项")
 	}
 }
@@ -258,17 +292,16 @@ func TestFirewallOnSettingsTab(t *testing.T) {
 	u.firewallSupported = true // 按 Windows 的布局验证（其它平台整块隐藏，见下一个测试）
 
 	u.tab = tabAbout
-	about := ui.NewTester(u.View, 1000, 800)
-	if _, ok := about.Find(locales.AllowProgram()); ok {
+	about := render(t, u).Snapshot()
+	if hasText(about, locales.AllowProgram()) {
 		t.Fatal("「关于」页不应再出现防火墙按钮")
 	}
-	if _, ok := about.Find(locales.SectionAbout()); !ok {
+	if !hasText(about, locales.SectionAbout()) {
 		t.Fatal("「关于」页应保留关于信息")
 	}
 
 	u.tab = tabSettings
-	settings := ui.NewTester(u.View, 1000, 800)
-	if _, ok := settings.Find(locales.AllowProgram()); !ok {
+	if !hasText(render(t, u).Snapshot(), locales.AllowProgram()) {
 		t.Fatal("「设置」页应包含防火墙按钮")
 	}
 }
@@ -279,11 +312,10 @@ func TestFirewallMovedHint(t *testing.T) {
 	u.Load()
 	u.firewallQueried = true
 	u.firewallSupported = true
-	old := `D:\Old\PxeServer.exe`
+	old := "D:\\Old\\PxeServer.exe"
 	u.firewallMoved = old
 	u.tab = tabSettings
-	settings := ui.NewTester(u.View, 1000, 800)
-	if _, ok := settings.Find(locales.FirewallMoved(old)); !ok {
+	if !hasText(render(t, u).Snapshot(), locales.FirewallMoved(old)) {
 		t.Fatal("程序移动后设置页应提示重新放行")
 	}
 }
@@ -296,11 +328,11 @@ func TestFirewallHiddenWhenUnsupported(t *testing.T) {
 	u.firewallQueried = true
 	u.firewallSupported = false
 	u.tab = tabSettings
-	settings := ui.NewTester(u.View, 1000, 800)
-	if _, ok := settings.Find(locales.AllowProgram()); ok {
+	snap := render(t, u).Snapshot()
+	if hasText(snap, locales.AllowProgram()) {
 		t.Fatal("不支持放行的平台不应出现防火墙按钮")
 	}
-	if _, ok := settings.Find(locales.SectionLanguage()); !ok {
+	if !hasText(snap, locales.SectionLanguage()) {
 		t.Fatal("其余设置项应照常显示")
 	}
 }
@@ -309,8 +341,7 @@ func TestProxyDHCPShowsPoolHint(t *testing.T) {
 	u := New(app.NewInMemory(config.Default()))
 	u.Load()
 	u.cfg.ProxyDHCP = true
-	tt := ui.NewTester(u.View, 1000, 800)
-	if _, ok := tt.Find(locales.ProxyPoolHint()); !ok {
+	if !hasText(render(t, u).Snapshot(), locales.ProxyPoolHint()) {
 		t.Fatal("开启 ProxyDHCP 时应展示地址池禁用提示")
 	}
 }
@@ -333,32 +364,24 @@ func TestResultLevels(t *testing.T) {
 	}
 }
 
-// lastToastType 返回队列里最后一条提示的类型，供校验类测试断言。
-func lastToastType(u *UI) string {
-	if len(u.pending) == 0 {
-		return ""
-	}
-	return u.pending[len(u.pending)-1].Type
-}
-
-// TestToastLevels 锁定「成功自动消失、错误常驻」这两条策略：类型写错会让
-// 错误提示 4 秒后自己消失，用户就看不到失败原因了。
-func TestToastLevels(t *testing.T) {
+// TestToastAndErrorChannel 锁定消息的两条去处：成功走会自动消失的 Toast，
+// 错误留在页头直到用户关掉或下一条错误顶替（不能 4 秒后自己没）。
+func TestToastAndErrorChannel(t *testing.T) {
 	u := &UI{}
 	u.setMsg(msgSuccess, "已保存")
+	if u.toaster.Len() != 1 {
+		t.Fatalf("成功消息应进 Toast，实际 %d 条", u.toaster.Len())
+	}
 	u.setMsg(msgError, "保存失败")
-	if len(u.pending) != 2 {
-		t.Fatalf("应排队两条 Toast，实际 %d", len(u.pending))
+	if u.errText != "保存失败" {
+		t.Fatalf("错误应留在页头，实际 %q", u.errText)
 	}
-	if t0 := u.pending[0]; t0.Type != "success" || t0.Timeout != 0 || t0.Title != "已保存" {
-		t.Fatalf("成功 Toast = %+v", t0)
-	}
-	if t1 := u.pending[1]; t1.Type != "error" || t1.Timeout >= 0 {
-		t.Fatalf("错误 Toast 应常驻：%+v", t1)
+	if u.toaster.Len() != 1 {
+		t.Fatalf("错误不应进 Toast，实际 %d 条", u.toaster.Len())
 	}
 	u.setMsg(msgError, "又失败了")
-	if len(u.pending) != 2 || u.pending[1].Title != "又失败了" {
-		t.Fatalf("新错误应顶掉旧错误：%+v", u.pending)
+	if u.errText != "又失败了" {
+		t.Fatalf("新错误应顶掉旧错误，实际 %q", u.errText)
 	}
 }
 
@@ -367,19 +390,16 @@ func TestToastAndBadge(t *testing.T) {
 	u := New(app.NewInMemory(config.Default()))
 	u.Load()
 	u.setMsg(msgSuccess, "已保存")
-	tt := ui.NewTester(u.View, 1000, 800)
-	if _, ok := tt.Find("已保存"); !ok {
+	if !hasText(render(t, u).Snapshot(), "已保存") {
 		t.Fatal("Toast 未出现在界面里")
 	}
 	u.cfg.HTTPPort++
-	tt = ui.NewTester(u.View, 1000, 800)
-	if _, ok := tt.Find("● " + locales.UnsavedBadge()); !ok {
+	if !hasText(render(t, u).Snapshot(), "● "+locales.UnsavedBadge()) {
 		t.Fatal("改了配置应显示未保存标记")
 	}
 	u.setMsg(msgError, "保存失败")
-	tt = ui.NewTester(u.View, 1000, 800)
-	if _, ok := tt.Find("保存失败"); !ok {
-		t.Fatal("错误 Toast 未出现在界面里")
+	if !hasText(render(t, u).Snapshot(), "保存失败") {
+		t.Fatal("错误提示未出现在界面里")
 	}
 }
 

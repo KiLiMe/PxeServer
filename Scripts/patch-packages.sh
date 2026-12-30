@@ -9,7 +9,9 @@
 set -euo pipefail
 
 app=pxeserver
-exe=/opt/$app/$app
+# Viva 的 deb / rpm 把程序装在 /usr/bin；PKGBUILD 装在 /opt/<pkgname>/<exe>
+# （pkgname 是 viva 生成的 pxeserver-bin，具体值在脚本里现读）。
+exe_deb=/usr/bin/$app
 cap='cap_net_bind_service=+ep'
 
 dir=${1:-build/linux-amd64}
@@ -20,6 +22,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # scriptlet 是 deb 与 rpm 共用的授权片段：装/升级完各跑一次。
 # setcap 缺失或文件系统不支持 xattr 都不许让安装失败，因此一律 || true。
 scriptlet() {
+    local exe=$1
     cat <<EOF
 if command -v setcap >/dev/null 2>&1; then
 	setcap '$cap' $exe || true
@@ -34,14 +37,24 @@ patch_pkgbuild() {
         printf '  PKGBUILD  已含 install=，跳过\n'
         return 0
     fi
+    # viva 的 PKGBUILD 把程序装在 /opt/<pkgname>/<exe>：pkgname 与 _exe 都从它里面读，
+    # 免得 viva 换了包名前缀而这里的路径还写死。
+    local pkgname exe pkg_exe
+    pkgname=$(sed -n "s/^pkgname=['\"]\([^'\"]*\)['\"]$/\1/p" "$file" | head -n1)
+    exe=$(sed -n "s/^_exe=['\"]\([^'\"]*\)['\"]$/\1/p" "$file" | head -n1)
+    if [[ -z $pkgname || -z $exe ]]; then
+        printf '  PKGBUILD  里读不出 pkgname / _exe，跳过\n'
+        return 0
+    fi
+    pkg_exe=/opt/$pkgname/$exe
     # makepkg 不会把 PKGBUILD 里的函数搬进 .INSTALL：只有在 PKGBUILD 里写了
     # install=<文件名>，它才会把那个文件（相对 PKGBUILD 所在目录）随包装上。
     local inst=$app.install
     {
-        printf '# 装完给 %s 加特权端口能力：普通用户就能绑 67/69。\n' "$exe"
+        printf '# 装完给 %s 加特权端口能力：普通用户就能绑 67/69。\n' "$pkg_exe"
         printf '# || true：文件系统不支持 xattr、或没装 libcap 时不能让安装失败，界面的「一键授权」还能兜底。\n'
         printf 'post_install() {\n'
-        scriptlet | sed 's/^/\t/'
+        scriptlet "$pkg_exe" | sed 's/^/\t/'
         printf '}\n'
         printf 'post_upgrade() {\n\tpost_install\n}\n'
     } >"$dir/$inst"
@@ -55,7 +68,7 @@ patch_deb() {
     dpkg-deb -R "$pkg" "$work"
     {
         printf '#!/bin/sh\n# 由 Scripts/patch-packages.sh 注入：装/升级后授权绑定特权端口。\nset -e\n'
-        scriptlet
+        scriptlet "$exe_deb"
         printf 'exit 0\n'
     } >"$work/DEBIAN/postinst"
     chmod 755 "$work/DEBIAN/postinst"
@@ -97,7 +110,7 @@ patch_rpm() {
         printf '%%install\nmkdir -p "%%{buildroot}"\ncp -a %s/payload/. "%%{buildroot}/"\n' "$work"
         printf '%%files\n%s\n' "$files"
         printf '%%post\n'
-        scriptlet
+        scriptlet "$exe_deb"
     } >"$work/$app.spec"
 
     rpmbuild -bb --quiet \
@@ -125,7 +138,7 @@ patch_one() {
         rm -f "$bak"
     else
         mv -f "$bak" "$pkg"
-        printf '  %-9s 注入失败，已还原原包（界面「一键授权」仍可兑底）\n' "$(basename "$pkg")"
+        printf '  %-9s 注入失败，已还原原包（界面「一键授权」仍可兜底）\n' "$(basename "$pkg")"
     fi
 }
 

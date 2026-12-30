@@ -5,8 +5,6 @@ import (
 	"os"
 	"sync"
 
-	"github.com/egoist/mygo"
-
 	"pxeserv/internal/config"
 	"pxeserv/internal/dhcp"
 	"pxeserv/internal/firewall"
@@ -16,8 +14,7 @@ import (
 )
 
 type App struct {
-	ctx    context.Context
-	window *mygo.Window
+	ctx context.Context
 
 	mu      sync.Mutex
 	cfgPath string
@@ -59,16 +56,13 @@ func NewApp() *App {
 	return a
 }
 
-// AttachWindow 记下主窗口，弹框时作为父窗口；由 main 在界面创建后调用。
-func (a *App) AttachWindow(win *mygo.Window) { a.window = win }
-
 // SetDebugPort 记录命令行 -debug-port；0 表示不开调试接口。
 // 必须在 Startup 之前调用，端口只在启动时读一次。
 func (a *App) SetDebugPort(port int) { a.debugPort = port }
 
 // SetLanguage 切换界面语言：tag 为 BCP 47 标签（如 "en"），空串表示跟随系统。
-// 选中的语言由 mygo 自己记住，配置里的 language 只是让我们开机时能重新应用。
-func (a *App) SetLanguage(tag string) { mygo.App.SetLocale(tag) }
+// 选中的语言由配置记着，开机时重新应用一次。
+func (a *App) SetLanguage(tag string) { locales.SetLocale(tag) }
 
 // NewInMemory 返回不读写磁盘的 App：配置用给定值，日志只留在内存。
 // 界面层的测试用它构造依赖，不必碰真实配置文件。
@@ -140,17 +134,12 @@ func (a *App) Shutdown(ctx context.Context) {
 // DetectIP 返回默认路由所在网卡的 IPv4 地址。
 func (a *App) DetectIP() string { return config.DetectIP() }
 
-// AppVersion 是开发构建的版本号占位：发版由 mygo build 把 mygo.json 的 version
-// 写进 exe 资源与 mygo.packageVersion，界面用 Version() 读回。
-var AppVersion = "dev"
+// version 是程序版本号，界面、日志与「关于」都从这里读。它必须与 viva.toml 的
+// [app] version 一致：构建脚本 -v 会在构建期间同时改写两处，构建后还原。
+var version = "0.0.0-dev"
 
-// Version 返回界面显示的版本号：发版构建取 exe 里写死的版本，go run 等开发构建回落为 AppVersion。
-func Version() string {
-	if v := mygo.App.Version(); v != "" {
-		return v
-	}
-	return AppVersion
-}
+// Version 返回界面显示的版本号。
+func Version() string { return version }
 
 // ListInterfaces 列出所有非环回 IPv4 网卡（界面「网卡」下拉的数据源）。
 func (a *App) ListInterfaces() []netif.Iface {

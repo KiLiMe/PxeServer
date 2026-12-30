@@ -1,26 +1,29 @@
 package ui
 
 import (
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/locales"
 )
 
-func (u *UI) leases(c *ui.Context) {
-	section(c, locales.SectionLeases(), func() {
-		ui.Text(c, locales.LeasesSummary(statusText(u.status), len(u.status.Leases)))
-		for _, l := range u.status.Leases {
-			ui.Row(c).Gap(14).Padding(5).Children(func() {
-				ui.Text(c, l.MAC+" · "+l.IP+" · "+l.ExpiresAt).Grow(1)
-				ui.Text(c, locales.Seconds(l.Remaining))
-				ui.Button(c, locales.Release()).OnClick(func() {
+func (u *UI) leases() {
+	section(locales.SectionLeases(), func() {
+		ui.Text(locales.LeasesSummary(statusText(u.status), len(u.status.Leases)))
+		for i := range u.status.Leases {
+			l := u.status.Leases[i]
+			ui.Key(l.MAC)
+			ui.Row().Gap(14).Pad(5).Items(ui.Center).Children(func() {
+				ui.Text(l.MAC + " · " + l.IP + " · " + l.ExpiresAt).Grow(1)
+				ui.Text(locales.Seconds(l.Remaining))
+				if ui.Button(locales.Release()).Clicked() {
+					mac := l.MAC
 					u.async(func() result {
-						if msg := u.app.ReleaseLease(l.MAC); msg != "" {
+						if msg := u.app.ReleaseLease(mac); msg != "" {
 							return failed(msg)
 						}
 						return done(nil)
 					})
-				})
+				}
 			})
 		}
 	})

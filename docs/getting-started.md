@@ -13,10 +13,10 @@ go run ./cmd/pxed             # 命令行版：立刻起服务，首次在当前
 ## 在 Linux 上运行
 
 ```bash
-./Scripts/build.sh                 # 本机构建：出 build/linux-<arch>/ 的 App（pxeserver + .desktop + 图标），-p 才出 deb / rpm / PKGBUILD / tar.gz
+./Scripts/build.sh                 # 本机构建：出 build/linux-<arch>/pxeserver，-p 才出 tar.gz / deb / rpm / PKGBUILD
 ./Scripts/build.sh -i              # 同上，并装到本机：~/.local/opt/pxeserver + 菜单项，装完弹框授权绑 67/69/80
 go run ./cmd/pxed -selftest        # 同一套自检，无需 root
-go run .                           # 桌面界面（需 GTK3 + WebKitGTK，发行版包名如 webkit2gtk-4.1）
+go run .                           # 桌面界面（需 X11/XCB 或 GTK3 桌面库与 Pango / Cairo；Vulkan 可选，没有就用自带的 CPU 光栅）
 sudo setcap 'cap_net_bind_service=+ep' ./build/linux-amd64/pxeserver   # 然后就能普通用户起服务
 ```
 
@@ -25,7 +25,7 @@ sudo setcap 'cap_net_bind_service=+ep' ./build/linux-amd64/pxeserver   # 然后�
 - 用 `makepkg -si` 装的 Arch 包由 PKGBUILD 里的 `post_install` 自动授权，deb / rpm 由 `postinst` / `%post` 自动授权（注入逻辑在 `Scripts/patch-packages.sh`，构建时执行），装完直接启动即可。`./Scripts/build.sh -i` 装的用户副本装完会弹一次认证框跑 `setcap`（没有桌面会话就只打印命令），被取消也不影响安装，用界面按钮或下面的 `setcap` 补即可；tar.gz 里的 `install.sh` 不能预先授权，同样用这两条补。详见 [dev-release.md](dev-release.md) 的「装到本机」。
 - 界面「设置」里没有防火墙那一段：Linux 防火墙按端口管理，自己开 `dhcp` 服务与 `69/udp` 即可。
 - 单实例保护照旧，只是第二次启动只提示、不把窗口拉前台。
-- 「选择目录」按桌面挑选择器：KDE / LXQt / DDE 用 `kdialog`（Qt 原生框），GNOME / XFCE / Cinnamon 等用 `zenity`，都没装就用 GTK 自己的目录选择器。**不要**设 `GTK_USE_PORTAL=1`：`setcap` 过的可执行文件（带 `cap_net_bind_service`）会被 `xdg-desktop-portal` 拒服务（日志 `Portal operation not allowed: Unable to open /proc/<pid>/root`），门户选择器既弹不出来，GTK 在收尾时还会 `gtk_file_chooser_native_portal_hide: assertion failed` → 进程 `SIGABRT`。详见 [troubleshooting.md](troubleshooting.md)。
+- 「选择目录」按桌面挑选择器：KDE / LXQt / DDE 用 `kdialog`（Qt 原生框），GNOME / XFCE / Cinnamon 等用 `zenity`；桌面认不出来（sway / Hyprland 等）时只要装了这两者之一也照用。都没有才落到 Viva 的目录选择器（Linux 上它走 `xdg-desktop-portal`，退而求其次 zenity / kdialog）——带 `cap_net_bind_service` 的可执行文件会被门户拒服务，所以装一个 `zenity` 或 `kdialog` 最稳。详见 [troubleshooting.md](troubleshooting.md)。
 - 启动文件可以放在已挂载的数据盘上。在主页选择目录并保存，或在桌面版 `config.json` 中把 `tftp_root` 设为绝对路径。TFTP 和 HTTP 共用该目录。命令行版也可以用 `pxed -root /mnt/data/pxe/boot` 指定。
 - `server_ip` 必须是本机用于 PXE 的网卡 IPv4。Linux 按该网卡接收 DHCP 广播并发送应答，地址尚未配置时启动会报错。
 - `pxed` 在 TFTP 或已启用的 HTTP 端口绑定失败时以非零状态退出。启用 HTTP 时，桌面端和 `pxed` 都会在启动目录生成 `httpboot.ipxe` 供 `autoexec.ipxe` 跳转到 HTTP 菜单。使用 `pxed -no-http` 时，DHCP 下发以 TFTP 为基准的菜单文件名。

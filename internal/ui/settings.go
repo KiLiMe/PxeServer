@@ -1,36 +1,45 @@
 package ui
 
 import (
-	ui "github.com/egoist/mygo/ui"
+	"github.com/vivaui/viva/ui"
 
 	"pxeserv/internal/locales"
 )
 
 // appSettings 是「设置」页：程序自身的选项（界面语言）与防火墙放行，
 // 服务/网络参数留在主页，两边职责不要混。
-func (u *UI) appSettings(c *ui.Context) {
-	section(c, locales.SectionLanguage(), func() {
-		ui.Select(c, &u.lang, []string{locales.LanguageSystem(), locales.LanguageChinese(), locales.LanguageEnglish()}).FillWidth().OnChange(func() { u.setLanguage(u.lang) })
+func (u *UI) appSettings() {
+	section(locales.SectionLanguage(), func() {
+		langs := []string{locales.LanguageSystem(), locales.LanguageChinese(), locales.LanguageEnglish()}
+		if ui.Select(&u.lang, langs, nil).FillWidth().Changed() {
+			u.setLanguage(u.lang)
+		}
 	})
 	// 防火墙放行只有 Windows 才有：其它平台的防火墙按端口区分，没有「按程序放行」这回事，
 	// 整块不画（否则按钮点下去只会弹一句“此平台不需要放行防火墙”）。
 	if u.firewallSupported {
-		section(c, locales.SectionFirewall(), func() {
-			ui.Button(c, locales.RefreshState()).Disabled(u.busy).OnClick(func() { u.firewallTask(true, nil) })
-			ui.Text(c, locales.FirewallState(u.firewall))
-			if u.firewallMoved != "" {
-				ui.Text(c, locales.FirewallMoved(u.firewallMoved)).FontSize(12).TextColor(ui.Hex("#b54708"))
+		section(locales.SectionFirewall(), func() {
+			if ui.Button(locales.RefreshState()).Disabled(u.busy).Clicked() {
+				u.firewallTask(true, nil)
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c, locales.AllowProgram()).Disabled(u.busy).OnClick(func() { u.firewallTask(true, u.app.ApplyFirewall) })
-				ui.Button(c, locales.RemoveAllowance()).Disabled(u.busy).OnClick(func() { u.firewallTask(true, u.app.RemoveFirewall) })
+			ui.Text(locales.FirewallState(u.firewall))
+			if u.firewallMoved != "" {
+				ui.Text(locales.FirewallMoved(u.firewallMoved)).FontSize(12).Color(ui.RGB(0xb5, 0x47, 0x08))
+			}
+			ui.Row().Gap(8).Children(func() {
+				if ui.Button(locales.AllowProgram()).Disabled(u.busy).Clicked() {
+					u.firewallTask(true, u.app.ApplyFirewall)
+				}
+				if ui.Button(locales.RemoveAllowance()).Disabled(u.busy).Clicked() {
+					u.firewallTask(true, u.app.RemoveFirewall)
+				}
 			})
 		})
 	}
 }
 
 // firewallTask 统一「刷新状态」与「放行/撤销」两条路径：都在后台执行，
-// 回到界面线程后再把最新状态写进状态行。action 为 nil 表示只刷新；
+// 回到窗口线程后再把最新状态写进状态行。action 为 nil 表示只刷新；
 // notify 为假时连提示都不弹（进设置页时的静默刷新）。
 func (u *UI) firewallTask(notify bool, action func() string) {
 	if u.busy {
@@ -65,7 +74,7 @@ func (u *UI) setLanguage(label string) {
 	u.app.SetLanguage(u.cfg.Language)
 	// 下拉里网卡的显示名随语言变，旧 label 作废，按记下的网卡名重新对。
 	u.alignIface()
-	u.Win.Invalidate()
+	u.redraw()
 }
 
 // langLabel 返回界面语言在语言下拉里的显示名。

@@ -1,0 +1,22 @@
+# Viva 应用清单：viva build / viva package 与安装脚本都读它。
+# 版本号是唯一来源：internal/app/app.go 的 version 与它保持一致（构建脚本 -v 会临时改写两处）。
+[app]
+name = "PxeServer"
+id = "com.kilime.pxeserver"
+version = "0.0.0-dev"
+executable = "pxeserver"
+package = "."
+icon = "build/appicon.png"
+languages = ["zh-Hans", "en"]
+
+[build]
+out = "build"
+
+[linux]
+category = "Network"
+comment = "PXE boot server: DHCP/ProxyDHCP, TFTP and HTTP network boot"
+homepage = "https://github.com/KiLiMe/PxeServer"
+keywords = ["PXE", "DHCP", "TFTP", "network boot"]
+
+[linux.locales.zh_CN]
+comment = "PXE 启动服务器：DHCP / ProxyDHCP、TFTP 与 HTTP 网络启动"
